@@ -1,0 +1,7 @@
+# Local media, transcripts, translations
+data/
+# Python
+.venv/
+__pycache__/
+# Secrets
+.env

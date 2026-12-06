@@ -1,6 +1,7 @@
 """FastAPI app: REST API, media, static files, startup flow (design §1, §3, §5, §6)."""
 
 import fcntl
+import json
 import logging
 import os
 import sqlite3
@@ -332,13 +333,17 @@ def create_app(
             conn.execute("UPDATE videos SET last_opened_at=? WHERE id=?", (time.time(), video_id))
             data_out = video_json(get_row(conn, video_id))
             sentences = conn.execute(
-                "SELECT s.idx, s.start, s.end, s.clip_start, s.clip_end, s.text, "
+                "SELECT s.idx, s.start, s.end, s.clip_start, s.clip_end, s.text, s.words, "
                 "t.text AS translation FROM sentences s "
                 "LEFT JOIN translations t ON t.video_id = s.video_id AND t.idx = s.idx "
                 "WHERE s.video_id=? ORDER BY s.idx",
                 (video_id,),
             ).fetchall()
-            data_out["sentences"] = [dict(r) for r in sentences]
+            data_out["sentences"] = []
+            for r in sentences:
+                item = dict(r)
+                item["words"] = json.loads(r["words"]) if r["words"] else None
+                data_out["sentences"].append(item)
             return data_out
         finally:
             conn.close()

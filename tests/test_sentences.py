@@ -1,6 +1,14 @@
+import random
+
 import pytest
 
-from app.sentences import Sentence, Word, build_sentences, check_invariants
+from app.sentences import (
+    Sentence,
+    Word,
+    build_sentences,
+    check_invariants,
+    spread_collapsed,
+)
 
 
 def w(text, start, end, label=""):
@@ -218,3 +226,168 @@ def test_last_word_end_beyond_duration_multiple_sentences():
     sentences = build([w("A.", 1.0, 2.0, "."), w(" B.", 3.0, 5.001, ".")], duration=5.0)
     assert [s.clip_end for s in sentences][-1] == 5.0
     check_invariants(sentences, 5.0)
+
+
+# ---- T-W1: spread_collapsed and Sentence.words ----
+
+
+def assert_words(actual, expected):
+    assert [t for t, _, _ in actual] == [t for t, _, _ in expected]
+    assert [x for _, a, b in actual for x in (a, b)] == pytest.approx(
+        [x for _, a, b in expected for x in (a, b)]
+    )
+
+
+def test_spread_no_collapsed_words_unchanged():
+    words = [("Hi", 0.0, 0.5), (" there", 0.5, 1.0), (" you", 1.2, 1.22)]
+    assert spread_collapsed(words) == words
+
+
+def test_spread_empty_list():
+    assert spread_collapsed([]) == []
+
+
+def test_spread_single_run_with_enough_room():
+    words = [("Hi", 0.0, 1.0), (" a", 1.2, 1.2), (" bcd", 1.2, 1.2), (" end", 3.0, 4.0)]
+    out = spread_collapsed(words)
+    # [P.end, N.start] = [1, 3], weights 1:3 -> split at 1.5; P and N untouched
+    assert out == [("Hi", 0.0, 1.0), (" a", 1.0, 1.5), (" bcd", 1.5, 3.0), (" end", 3.0, 4.0)]
+
+
+def test_spread_run_pulls_in_previous_word():
+    words = [("Hi", 0.0, 1.0), (" a", 1.0, 1.0), (" end", 1.05, 2.0)]
+    out = spread_collapsed(words)
+    # 0.05 < 0.08 -> P joins: [0, 1.05], weights Hi=2, a=1 -> 0.7 / 0.35
+    assert_words(out, [("Hi", 0.0, 0.7), (" a", 0.7, 1.05), (" end", 1.05, 2.0)])
+    assert out[-1] == words[-1]
+
+
+def test_spread_run_pulls_in_previous_and_next_words():
+    words = [("ab", 0.0, 0.1), (" c", 0.1, 0.1), (" d", 0.1, 0.1), (" ef", 0.11, 0.3)]
+    out = spread_collapsed(words)
+    # [0.1, 0.11] too short; with P [0, 0.11] still < 0.24; with N [0, 0.3]; weights 2,1,1,2
+    assert_words(out, [("ab", 0.0, 0.1), (" c", 0.1, 0.15), (" d", 0.15, 0.2), (" ef", 0.2, 0.3)])
+    assert out[-1][2] == 0.3
+
+
+def test_spread_run_at_sentence_start_has_no_previous_word():
+    words = [("a", 1.0, 1.0), (" b", 1.0, 1.01), (" c", 2.0, 3.0)]
+    out = spread_collapsed(words)
+    # lo = R[0].start = 1, hi = N.start = 2
+    assert out == [("a", 1.0, 1.5), (" b", 1.5, 2.0), (" c", 2.0, 3.0)]
+
+
+def test_spread_run_at_sentence_end_has_no_next_word():
+    words = [("x", 0.0, 1.0), (" a", 2.0, 2.0), (" b", 2.0, 2.01)]
+    out = spread_collapsed(words)
+    # lo = P.end = 1, hi = R[-1].end = 2.01
+    assert_words(out, [("x", 0.0, 1.0), (" a", 1.0, 1.505), (" b", 1.505, 2.01)])
+    assert out[-1][2] == 2.01
+
+
+def test_spread_whole_sentence_collapsed():
+    words = [("a", 5.0, 5.0), (" bb", 5.0, 5.0), (" ccc", 5.01, 5.01)]
+    out = spread_collapsed(words)
+    # no P, no N: [5.0, 5.01], weights 1:2:3
+    expected = [("a", 5.0, 5.0 + 0.01 / 6), (" bb", 5.0 + 0.01 / 6, 5.005), (" ccc", 5.005, 5.01)]
+    assert_words(out, expected)
+    assert out[0][1] == 5.0
+    assert out[-1][2] == 5.01
+
+
+def test_spread_split_is_proportional_to_alnum_count_not_length():
+    # "--" and "," have no alphanumerics -> weight max(1, 0) = 1; "ab1" has 3; "é" counts as 1
+    words = [
+        ("p", 0.0, 1.0),
+        (" --", 1.0, 1.0),
+        (" ab1,", 1.0, 1.0),
+        (" é", 1.0, 1.0),
+        (" n", 6.0, 7.0),
+    ]
+    out = spread_collapsed(words)
+    # [1, 6], weights 1:3:1 -> 1.0 / 2.0 / 5.0 / 6.0
+    assert out[1:4] == [(" --", 1.0, 2.0), (" ab1,", 2.0, 5.0), (" é", 5.0, 6.0)]
+
+
+def test_spread_pulled_in_words_keep_new_times_for_later_runs():
+    words = [
+        ("aa", 0.0, 0.1),
+        (" b", 0.1, 0.1),
+        (" cc", 0.11, 0.2),
+        (" d", 0.2, 0.2),
+        (" zz", 0.21, 0.5),
+    ]
+    out = spread_collapsed(words)
+    # run1 [b]: [0.1, 0.11] too short -> P: [0, 0.11] still short -> N: [0, 0.2], weights 2,1,2
+    #   -> aa 0-0.08, b 0.08-0.12, cc 0.12-0.2
+    # run2 [d]: P = cc with its NEW times (0.12, 0.2); [0.2, 0.21] too short -> lo = 0.12
+    #   (not cc's original start 0.11), pull zz in (hi = 0.5), weights 2,1,2 over [0.12, 0.5]
+    expected = [
+        ("aa", 0.0, 0.08),
+        (" b", 0.08, 0.12),
+        (" cc", 0.12, 0.272),
+        (" d", 0.272, 0.348),
+        (" zz", 0.348, 0.5),
+    ]
+    assert_words(out, expected)
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_spread_output_is_contiguous_non_decreasing_and_keeps_text(seed):
+    rng = random.Random(seed)
+    words = []
+    t = 0.0
+    for i in range(rng.randint(1, 30)):
+        start = t + rng.choice([0.0, 0.0, 0.05, 0.3])
+        end = start + rng.choice([0.0, 0.0, 0.01, 0.05, 0.4])
+        words.append((rng.choice(["a", " bb", " ccc,", " --", " dddd"]) + str(i), start, end))
+        t = end
+    out = spread_collapsed(words)
+    assert len(out) == len(words)
+    assert [x[0] for x in out] == [x[0] for x in words]
+    prev_start = -1.0
+    for _, a, b in out:
+        assert a <= b
+        assert a >= prev_start
+        prev_start = a
+
+
+def test_spread_whole_sentence_collapsed_is_contiguous():
+    words = [(f" w{i}", 2.0, 2.0) for i in range(7)]
+    words[-1] = (" w6", 2.0, 2.015)
+    out = spread_collapsed(words)
+    assert out[0][1] == 2.0
+    assert out[-1][2] == 2.015
+    for (_, _, e1), (_, s2, _) in zip(out, out[1:], strict=False):
+        assert e1 == s2
+    assert all(b >= a for _, a, b in out)
+
+
+def test_build_sentences_words_concatenate_to_text_and_keep_ranges():
+    words = [
+        w("Hello", 1.0, 1.5),
+        w(" big", 1.5, 1.5),
+        w(" world.", 1.5, 1.5, "."),
+        w(" Next", 3.0, 3.4),
+        w(" one?", 3.4, 3.9, "?"),
+    ]
+    sentences = build(words, duration=10.0)
+    assert len(sentences) == 2
+    first, second = sentences
+    assert len(first.words) == 3 and len(second.words) == 2
+    for sent, n in ((first, 3), (second, 2)):
+        assert isinstance(sent.words, tuple) and all(isinstance(x, tuple) for x in sent.words)
+        assert len(sent.words) == n
+    assert "".join(t for t, _, _ in first.words).strip() == first.text == "Hello big world."
+    assert "".join(t for t, _, _ in second.words).strip() == second.text == "Next one?"
+    # sentence ranges still use the original (collapsed) timings
+    assert (first.start, first.end, first.clip_start, first.clip_end) == (1.0, 1.5, 0.5, 1.7)
+    assert (second.start, second.end, second.clip_start, second.clip_end) == (3.0, 3.9, 2.5, 4.1)
+    # collapsed words were spread: "big"/"world." share [1.5, 1.5] -> pulled P "Hello" in
+    assert first.words[0][1] == 1.0 and first.words[-1][2] == 1.5
+    assert first.words[1][2] - first.words[1][1] > 0
+    assert second.words == ((" Next", 3.0, 3.4), (" one?", 3.4, 3.9))
+
+
+def test_sentence_words_defaults_to_empty_tuple():
+    assert Sentence(0, 1.0, 2.0, 0.5, 2.2, "x").words == ()

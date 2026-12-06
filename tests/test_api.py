@@ -71,8 +71,24 @@ class FakePipeline:
             on_stage("transcribing", 50)
             on_stage("segmenting", 100)
             sentences = [
-                Sentence(0, 1.0, 2.0, 0.5, 2.2, "Hello world."),
-                Sentence(1, 3.0, 4.0, 2.5, 4.2, "Second one?"),
+                Sentence(
+                    0,
+                    1.0,
+                    2.0,
+                    0.5,
+                    2.2,
+                    "Hello world.",
+                    words=(("Hello", 1.0, 1.23456), (" world.", 1.23456, 2.0)),
+                ),
+                Sentence(
+                    1,
+                    3.0,
+                    4.0,
+                    2.5,
+                    4.2,
+                    "Second one?",
+                    words=((" Second", 3.0, 3.5), (" one?", 3.5, 4.0)),
+                ),
                 Sentence(2, 5.0, 6.0, 4.5, 6.2, "Third."),
             ]
             return PipelineResult(title=f"Title {video_id}", duration=10.0, sentences=sentences)
@@ -136,7 +152,8 @@ def seed_video(data_dir, video_id, status, *, audio=False, sentences=0, error=No
         )
         for i in range(sentences):
             conn.execute(
-                "INSERT INTO sentences VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO sentences(video_id, idx, start, end, clip_start, clip_end, text) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (video_id, i, i + 1.0, i + 1.5, i + 0.5, i + 1.7, f"s{i}"),
             )
     finally:
@@ -173,8 +190,11 @@ def test_new_url_becomes_ready(client, data_dir, fake):
         "clip_start": 0.5,
         "clip_end": 2.2,
         "text": "Hello world.",
+        "words": [["Hello", 1.0, 1.235], [" world.", 1.235, 2.0]],
         "translation": None,
     }
+    assert d["sentences"][1]["words"] == [[" Second", 3.0, 3.5], [" one?", 3.5, 4.0]]
+    assert d["sentences"][2]["words"] is None  # empty words are stored as NULL
     assert d["last_opened_at"] is not None
     listed = client.get("/api/videos").json()
     assert listed["videos"][0]["last_opened_at"] == d["last_opened_at"]
@@ -474,3 +494,81 @@ def test_second_instance_exits_without_touching_state(data_dir):
     assert row["status"] == "transcribing"
     assert row["error"] is None
     assert storage.video_dir(data_dir, vid(1)).is_dir()
+
+
+# ---- T-W2: words column ----
+
+OLD_SCHEMA = """
+CREATE TABLE videos (
+    id TEXT PRIMARY KEY, url TEXT NOT NULL, title TEXT, duration REAL, status TEXT NOT NULL,
+    progress REAL NOT NULL DEFAULT 0, error TEXT, queued_at REAL NOT NULL, last_opened_at REAL
+);
+CREATE TABLE sentences (
+    video_id TEXT NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
+    idx INTEGER NOT NULL, start REAL, end REAL, clip_start REAL, clip_end REAL, text TEXT,
+    PRIMARY KEY (video_id, idx)
+);
+CREATE TABLE translations (
+    video_id TEXT NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
+    idx INTEGER NOT NULL, text TEXT NOT NULL, PRIMARY KEY (video_id, idx)
+);
+"""
+
+
+def sentence_columns(data_dir):
+    conn = db.connect(data_dir)
+    try:
+        return [r["name"] for r in conn.execute("PRAGMA table_info(sentences)")]
+    finally:
+        conn.close()
+
+
+def test_words_returned_rounded_and_null_when_empty(client):
+    client.post("/api/videos", json={"url": url(1)})
+    wait_status(client, vid(1), "ready")
+    sentences = client.get(f"/api/videos/{vid(1)}").json()["sentences"]
+    assert sentences[0]["words"] == [["Hello", 1.0, 1.235], [" world.", 1.235, 2.0]]
+    assert sentences[1]["words"] == [[" Second", 3.0, 3.5], [" one?", 3.5, 4.0]]
+    assert sentences[2]["words"] is None
+
+
+def test_legacy_database_gets_words_column(data_dir, fake):
+    video_id = vid(7)
+    data_dir.mkdir(parents=True)
+    conn = db.connect(data_dir)
+    try:
+        conn.executescript(OLD_SCHEMA)
+        conn.execute(
+            "INSERT INTO videos(id, url, title, duration, status, progress, queued_at) "
+            "VALUES (?, ?, 'Old', 10.0, 'ready', 100, ?)",
+            (video_id, f"https://www.youtube.com/watch?v={video_id}", time.time()),
+        )
+        conn.execute(
+            "INSERT INTO sentences VALUES (?, 0, 1.0, 2.0, 0.5, 2.2, 'Old sentence.')",
+            (video_id,),
+        )
+        conn.execute("INSERT INTO translations VALUES (?, 0, '舊譯文')", (video_id,))
+    finally:
+        conn.close()
+    assert "words" not in sentence_columns(data_dir)
+    d = storage.video_dir(data_dir, video_id)
+    d.mkdir(parents=True)
+    (d / "audio.m4a").write_bytes(b"a" * 100)
+
+    for _ in range(2):  # starting twice must not fail (idempotent migration)
+        with TestClient(create_app(data_dir, fake)) as c:
+            assert sentence_columns(data_dir).count("words") == 1
+            body = c.get(f"/api/videos/{video_id}").json()
+            assert body["status"] == "ready"
+            assert body["sentences"] == [
+                {
+                    "idx": 0,
+                    "start": 1.0,
+                    "end": 2.0,
+                    "clip_start": 0.5,
+                    "clip_end": 2.2,
+                    "text": "Old sentence.",
+                    "words": None,
+                    "translation": "舊譯文",
+                }
+            ]

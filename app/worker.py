@@ -1,5 +1,6 @@
 """Background worker: one daemon thread, one job at a time (design §1, §3, §4)."""
 
+import json
 import logging
 import sqlite3
 import threading
@@ -13,6 +14,15 @@ from app.youtube import DownloadError
 log = logging.getLogger(__name__)
 
 PipelineFn = Callable[..., PipelineResult]
+
+
+def _words_json(words: tuple[tuple[str, float, float], ...]) -> str | None:
+    if not words:
+        return None
+    return json.dumps(
+        [[text, round(start, 3), round(end, 3)] for text, start, end in words],
+        ensure_ascii=False,
+    )
 
 
 class Worker:
@@ -96,10 +106,20 @@ class Worker:
                 conn.execute("DELETE FROM sentences WHERE video_id=?", (video_id,))
                 conn.execute("DELETE FROM translations WHERE video_id=?", (video_id,))
                 conn.executemany(
-                    "INSERT INTO sentences(video_id, idx, start, end, clip_start, clip_end, text) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO sentences("
+                    "video_id, idx, start, end, clip_start, clip_end, text, words) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                     [
-                        (video_id, s.idx, s.start, s.end, s.clip_start, s.clip_end, s.text)
+                        (
+                            video_id,
+                            s.idx,
+                            s.start,
+                            s.end,
+                            s.clip_start,
+                            s.clip_end,
+                            s.text,
+                            _words_json(s.words),
+                        )
                         for s in result.sentences
                     ],
                 )

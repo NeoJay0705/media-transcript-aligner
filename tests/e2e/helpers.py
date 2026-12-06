@@ -108,7 +108,8 @@ def seed_video(
         )
         for s in sentences or []:
             conn.execute(
-                "INSERT INTO sentences VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO sentences(video_id, idx, start, end, clip_start, clip_end, text)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (video_id, s.idx, s.start, s.end, s.clip_start, s.clip_end, s.text),
             )
     finally:

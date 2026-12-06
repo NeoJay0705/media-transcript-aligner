@@ -53,7 +53,8 @@ def seed(data_dir, video_id, status, n=6, audio=True):
         )
         for i in range(n):
             conn.execute(
-                "INSERT INTO sentences VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO sentences(video_id, idx, start, end, clip_start, clip_end, text) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (video_id, i, i + 1.0, i + 1.5, i + 0.5, i + 1.7, SENTENCES[i]),
             )
     finally:

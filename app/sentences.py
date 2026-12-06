@@ -6,6 +6,8 @@ SENTENCE_END_LABELS = (".", "?")
 MIN_SENTENCE_SECONDS = 0.1
 LEAD_SECONDS = 0.5
 TAIL_SECONDS = 0.2
+COLLAPSED_SECONDS = 0.02
+MIN_WORD_SECONDS = 0.08
 
 
 @dataclass(frozen=True)
@@ -24,6 +26,48 @@ class Sentence:
     clip_start: float
     clip_end: float
     text: str
+    words: tuple[tuple[str, float, float], ...] = ()  # (text, start, end) per word
+
+
+def spread_collapsed(words: list[tuple[str, float, float]]) -> list[tuple[str, float, float]]:
+    """Re-time collapsed words (end - start < COLLAPSED_SECONDS) of one sentence.
+
+    Each maximal run R of consecutive collapsed words is spread over [P.end, N.start]
+    (P/N = the words adjacent to R; R's own span when missing). If that is shorter than
+    MIN_WORD_SECONDS per word, P (then N) is pulled into the run. The interval is split in
+    proportion to max(1, number of alphanumeric characters). Texts never change.
+    """
+    t = [[start, end] for _, start, end in words]
+    collapsed = [end - start < COLLAPSED_SECONDS for _, start, end in words]
+    n_words = len(words)
+    i = 0
+    while i < n_words:
+        if not collapsed[i]:
+            i += 1
+            continue
+        j = i
+        while j + 1 < n_words and collapsed[j + 1]:
+            j += 1
+        run = list(range(i, j + 1))
+        p = i - 1 if i > 0 else None
+        n = j + 1 if j + 1 < n_words else None
+        lo = t[p][1] if p is not None else t[i][0]
+        hi = t[n][0] if n is not None else t[j][1]
+        if hi - lo < MIN_WORD_SECONDS * len(run) and p is not None:
+            lo = t[p][0]
+            run = [p, *run]
+        if hi - lo < MIN_WORD_SECONDS * len(run) and n is not None:
+            hi = t[n][1]
+            run = [*run, n]
+        weights = [max(1, sum(c.isalnum() for c in words[k][0])) for k in run]
+        total = sum(weights)
+        acc = 0
+        for k, wt in zip(run, weights, strict=True):
+            t[k][0] = lo + (hi - lo) * acc / total
+            acc += wt
+            t[k][1] = hi if acc == total else lo + (hi - lo) * acc / total
+        i = j + 1
+    return [(text, a, b) for (text, _, _), (a, b) in zip(words, t, strict=True)]
 
 
 def _split(words: list[Word]) -> list[list[Word]]:
@@ -78,6 +122,7 @@ def build_sentences(words: list[Word], duration: float) -> list[Sentence]:
                 clip_start=clip_start,
                 clip_end=clip_end,
                 text="".join(w.text for w in g).strip(),
+                words=tuple(spread_collapsed([(w.text, w.start, w.end) for w in g])),
             )
         )
     return sentences

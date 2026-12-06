@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS sentences (
     clip_start REAL,
     clip_end REAL,
     text TEXT,
+    words TEXT,
     PRIMARY KEY (video_id, idx)
 );
 CREATE TABLE IF NOT EXISTS translations (
@@ -56,6 +57,9 @@ def init_schema(conn: sqlite3.Connection) -> None:
     for statement in SCHEMA.split(";"):
         if statement.strip():
             conn.execute(statement)
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(sentences)")}
+    if "words" not in columns:
+        conn.execute("ALTER TABLE sentences ADD COLUMN words TEXT")
 
 
 @contextmanager

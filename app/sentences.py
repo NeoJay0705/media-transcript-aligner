@@ -69,8 +69,7 @@ def build_sentences(words: list[Word], duration: float) -> list[Sentence]:
         next_start = bounds[i + 1][0] if i + 1 < len(groups) else duration
         clip_end = min(end + TAIL_SECONDS, next_start)
         clip_end = max(clip_end, end)
-        if duration >= end:
-            clip_end = min(clip_end, duration)
+        clip_end = min(clip_end, duration)
         sentences.append(
             Sentence(
                 idx=i,

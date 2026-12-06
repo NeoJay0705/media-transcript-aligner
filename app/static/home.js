@@ -135,6 +135,7 @@ export function mountHome(root) {
     try {
       const res = await fetch("/api/videos");
       data = await res.json();
+      if (!res.ok || !Array.isArray(data?.videos)) throw new Error("bad response");
     } catch {
       if (!disposed && mine === generation) {
         showMessage("無法連線到伺服器");

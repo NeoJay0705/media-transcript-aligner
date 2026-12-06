@@ -146,8 +146,12 @@ def create_app(data_dir: Path | None = None, pipeline_fn: Callable | None = None
 
     @app.exception_handler(RequestValidationError)
     async def validation_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
+        if request.method == "POST" and request.url.path == "/api/videos":
+            return JSONResponse(
+                {"error": "invalid_url", "message": "不是有效的 YouTube 網址"}, status_code=400
+            )
         return JSONResponse(
-            {"error": "invalid_url", "message": "不是有效的 YouTube 網址"}, status_code=400
+            {"error": "invalid_request", "message": "請求格式錯誤"}, status_code=400
         )
 
     # -- API -----------------------------------------------------------

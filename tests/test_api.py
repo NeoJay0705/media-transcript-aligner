@@ -64,6 +64,7 @@ class FakePipeline:
             if gate is not None and not gate.wait(30):
                 raise RuntimeError("test gate timeout")
             if video_id in self.fail_ids:
+                (Path(dest_dir) / "partial.bin").write_bytes(b"\x02" * 100)
                 raise PipelineError("fake failure")
             (Path(dest_dir) / "audio.m4a").write_bytes(b"\x01" * AUDIO_BYTES)
             on_stage("downloading", 100)
@@ -212,7 +213,7 @@ def test_failure_then_retry(client, data_dir, fake):
     failed = wait_status(client, vid(1), "failed")
     assert failed["error"] == "fake failure"
     assert failed["size_bytes"] == 0
-    assert not storage.video_dir(data_dir, vid(1)).exists()
+    assert not storage.video_dir(data_dir, vid(1)).exists()  # partial file was removed
 
     fake.fail_ids.clear()
     fake.block(vid(1))
@@ -224,6 +225,28 @@ def test_failure_then_retry(client, data_dir, fake):
     fake.release(vid(1))
     wait_status(client, vid(1), "ready")
     assert fake.calls == [vid(1), vid(1)]
+
+
+def test_retried_failed_video_goes_to_back_of_queue(client, fake):
+    fake.fail_ids.add(vid(3))
+    client.post("/api/videos", json={"url": url(3)})
+    wait_status(client, vid(3), "failed")
+    fake.fail_ids.clear()
+
+    fake.block(vid(1))
+    client.post("/api/videos", json={"url": url(1)})
+    wait_started(fake, vid(1))
+    queued_b = client.post("/api/videos", json={"url": url(2)}).json()
+    retried = client.post("/api/videos", json={"url": url(3)}).json()
+    assert retried["status"] == "queued"
+    assert retried["queued_at"] > queued_b["queued_at"]
+    listed = [v["id"] for v in client.get("/api/videos").json()["videos"]]
+    assert listed == [vid(1), vid(2), vid(3)]
+
+    fake.release(vid(1))
+    for n in (1, 2, 3):
+        wait_status(client, vid(n), "ready")
+    assert fake.calls == [vid(3), vid(1), vid(2), vid(3)]
 
 
 def test_unexpected_exception_message(client, fake):
@@ -359,6 +382,17 @@ def test_invalid_inputs(client):
     ):
         assert r.status_code == 404
         assert r.json()["error"] == "not_found"
+
+
+def test_validation_error_on_other_routes_is_generic(client):
+    @client.app.get("/api/_probe")
+    def probe(n: int) -> dict:
+        return {"n": n}
+
+    r = client.get("/api/_probe", params={"n": "x"})
+    assert r.status_code == 400
+    assert r.json() == {"error": "invalid_request", "message": "請求格式錯誤"}
+    assert client.get("/api/_probe", params={"n": "3"}).json() == {"n": 3}
 
 
 def test_list_order(client, data_dir, fake):

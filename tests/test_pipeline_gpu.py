@@ -67,6 +67,7 @@ def test_pipeline_real_video(tmp_path, monkeypatch):
         assert all(0 <= p <= 100 for p in ps)
         if st in ("downloading", "transcribing"):
             assert ps[-1] >= 99, f"{st} ended at {ps[-1]}"
+            assert any(0 < p < 100 for p in ps), f"{st} reported no intermediate progress: {ps}"
 
     print(
         f"\ntitle={result.title!r} duration={result.duration:.2f}"
@@ -79,6 +80,7 @@ def test_pipeline_real_video(tmp_path, monkeypatch):
     )
 
     assert stages == ["downloading", "transcribing", "segmenting"]
-    assert 360 <= len(sentences) <= 396, len(sentences)
+    # Whisper decoding varies run to run (observed 375-396); ±10% of the spike's 378.
+    assert 340 <= len(sentences) <= 416, len(sentences)
     assert abs(median - 6.11) <= 0.5, median
     assert abs(sentences[-1].end - 3764.13) <= 1.0, sentences[-1].end

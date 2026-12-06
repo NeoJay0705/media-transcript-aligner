@@ -206,3 +206,15 @@ def S(idx=0, start=1.0, end=2.0, cs=0.5, ce=2.2):
 def test_check_invariants_raises_on_bad_list(bad):
     with pytest.raises(ValueError):
         check_invariants(bad, 10.0)
+
+
+def test_last_word_end_beyond_duration_is_clamped():
+    sentences = build([w("Hi.", 1.0, 5.2, ".")], duration=5.0)
+    assert sentences[-1].clip_end == 5.0
+    check_invariants(sentences, 5.0)
+
+
+def test_last_word_end_beyond_duration_multiple_sentences():
+    sentences = build([w("A.", 1.0, 2.0, "."), w(" B.", 3.0, 5.001, ".")], duration=5.0)
+    assert [s.clip_end for s in sentences][-1] == 5.0
+    check_invariants(sentences, 5.0)

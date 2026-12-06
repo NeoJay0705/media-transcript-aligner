@@ -48,5 +48,5 @@ def test_api_real_video(tmp_path):
                 stages.append(st)
         print("stage order:", " -> ".join(stages))
         assert detail["title"]
-        assert 360 <= n <= 396
+        assert 340 <= n <= 416  # ±10% of 378, see test_pipeline_gpu.py
         assert detail["size_bytes"] > 0

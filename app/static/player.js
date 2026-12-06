@@ -172,7 +172,7 @@ export function mountPlayer(root, videoId) {
         const t = audio.currentTime;
         let i = sentenceAt(t);
         if (leadIn !== null) {
-          if (t >= sentences[leadIn].start) leadIn = null;
+          if (t >= sentences[leadIn].start || t < sentences[leadIn].clip_start - 0.05) leadIn = null;
           else i = leadIn;
         }
         setCurrent(i);
@@ -193,7 +193,8 @@ export function mountPlayer(root, videoId) {
     }
 
     list.addEventListener("click", (event) => {
-      const row = event.target.closest(".row");
+      const hit = event.target.closest(".time, .text");
+      const row = hit?.closest(".row");
       if (row) startFrom(Number(row.dataset.idx));
     });
 
@@ -219,6 +220,7 @@ export function mountPlayer(root, videoId) {
     modeGroup.addEventListener("change", (event) => {
       if (event.target.name !== "mode") return;
       cancelRepeat();
+      leadIn = null;
       mode = event.target.value;
       check();
     });
@@ -230,6 +232,7 @@ export function mountPlayer(root, videoId) {
       updateClock();
     });
     audio.addEventListener("ended", () => {
+      leadIn = null;
       if (mode !== "continuous") reachedClipEnd();
       updateClock();
     });

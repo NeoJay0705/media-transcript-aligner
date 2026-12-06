@@ -177,7 +177,7 @@ def test_repeat_click_other_sentence_cancels_old_repeat(player):
     player.evaluate(
         """() => {
           document.querySelector('audio').addEventListener('pause', () => {
-            setTimeout(() => document.querySelector('.row[data-idx="6"]').click(), 100);
+            setTimeout(() => document.querySelector('.row[data-idx="6"] .text').click(), 100);
           }, { once: true });
         }"""
     )
@@ -260,8 +260,30 @@ def test_last_sentence_single_stop(player):
     assert len(events(player, "play")) == 1
 
 
-def test_last_sentence_repeat_replays_via_ended(player):
+# Without force_ended the stop is normally caught by the rAF/timeupdate check at currentTime ==
+# duration, before the browser dispatches `ended`. force_ended disables those checks (init script +
+# reload) so that only the `ended` listener can stop playback.
+FORCE_ENDED_JS = """
+const raf = window.requestAnimationFrame.bind(window);
+window.requestAnimationFrame = (cb) =>
+  new Error().stack.includes('player.js') ? 0 : raf(cb); // keep Playwright's own polling
+const addListener = EventTarget.prototype.addEventListener;
+EventTarget.prototype.addEventListener = function (type, ...rest) {
+  if (type === 'timeupdate' && this instanceof HTMLMediaElement) return;
+  return addListener.call(this, type, ...rest);
+};
+"""
+
+
+@pytest.mark.parametrize("force_ended", [False, True])
+def test_last_sentence_repeat_replays_via_ended(player, force_ended):
     last = player.sentences[-1]
+    if force_ended:
+        player.add_init_script(FORCE_ENDED_JS)
+        player.reload()
+        player.wait_for_selector(".row")
+        player.wait_for_function("document.querySelector('audio').readyState >= 1")
+        player.evaluate(LOG_JS)
     set_mode(player, "repeat")
     click_row(player, len(player.sentences) - 1)
     wait_events(player, "play", 2)
@@ -270,6 +292,75 @@ def test_last_sentence_repeat_replays_via_ended(player):
     replay = [e for e in log if e["ev"] == "play"][1]
     assert 0.35 <= (replay["t"] - pause["t"]) / 1000 <= 0.65
     assert abs(replay["ct"] - last.clip_start) < 0.1
+    if force_ended:
+        assert events(player, "ended"), "the ended event never fired"
+    player.click("#btn-stop")
+
+
+# switching mode during the 0.5 s repeat wait cancels the pending replay
+def test_mode_switch_during_repeat_wait_cancels_replay(player):
+    set_mode(player, "repeat")
+    player.evaluate(
+        """() => {
+          document.querySelector('audio').addEventListener('pause', () => {
+            setTimeout(() => {
+              const r = document.querySelector('input[name=mode][value=single]');
+              r.checked = true;
+              r.dispatchEvent(new Event('change', { bubbles: true }));
+            }, 100);
+          }, { once: true });
+        }"""
+    )
+    click_row(player, 1)
+    wait_events(player, "pause", 1)
+    player.wait_for_function(
+        "document.querySelector('input[name=mode][value=single]').checked === true"
+    )
+    time.sleep(1.2)  # well past the 0.5 s delay
+    assert len(events(player, "play")) == 1
+    assert is_paused(player)
+
+
+# ▶ 播放 in continuous mode resumes from the current position, not from clip_start
+def test_continuous_play_resumes_from_current_position(player):
+    s = player.sentences[1]
+    set_mode(player, "continuous")
+    click_row(player, 1)
+    player.wait_for_function(
+        "document.querySelector('audio').currentTime >= %f" % (s.clip_start + 0.7)
+    )
+    player.click("#btn-stop")
+    pos = player.evaluate("document.querySelector('audio').currentTime")
+    assert pos - s.clip_start > 0.5
+    reset_log(player)
+    player.click("#btn-play")
+    wait_events(player, "play", 1)
+    resumed = events(player, "play")[0]["ct"]
+    assert abs(resumed - pos) < 0.05, (resumed, pos)
+    assert abs(resumed - s.clip_start) > 0.5
+    player.click("#btn-stop")
+
+
+# a lead-in left over from single/repeat mode must not pin the highlight after a restart
+def test_continuous_play_after_single_mode_last_sentence_follows_playback(player):
+    last = len(player.sentences) - 1
+    click_row(player, last)  # 單句停: plays to the end, leaving the lead-in pinned to `last`
+    wait_events(player, "pause", 1)
+    set_mode(player, "continuous")
+    # restart from an earlier time, as when the audio had really ended (▶ restarts it from 0)
+    player.evaluate("document.querySelector('audio').currentTime = 0")
+    reset_log(player)
+    player.click("#btn-play")
+    wait_events(player, "play", 1)
+    player.wait_for_function("document.querySelector('audio').currentTime >= 1.2")
+    ct, cur = player.evaluate(
+        "[document.querySelector('audio').currentTime,"
+        " document.getElementById('sentence-list').dataset.current]"
+    )
+    assert 1.2 <= ct < 2.1, ct  # inside sentence 0 (start 0.8, next start 2.2)
+    expected = max(i for i, s in enumerate(player.sentences) if s.start <= ct)
+    assert expected == 0
+    assert cur == str(expected), (cur, ct)
     player.click("#btn-stop")
 
 

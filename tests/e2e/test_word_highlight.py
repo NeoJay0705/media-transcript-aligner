@@ -243,14 +243,43 @@ def test_single_mode_does_not_light_previous_sentence(wp):
     assert last_word[1] <= s1.clip_start - DELAY < last_word[2]  # the seed is set up as intended
 
 
-def test_continuous_mode_does_light_previous_sentence_after_click(wp):
-    # control for the test above: same click, continuous scope includes the previous sentence
+def test_continuous_mode_click_does_not_light_previous_sentence(wp):
+    # same click/seed as the single-mode test: t = clip_start - 0.4 = 2.4 is inside "four" of
+    # sentence 0, whose audio was never played in this run -> nothing in row 0 may light
     set_mode(wp, "continuous")
     wp.evaluate(WATCH_JS)
+    s1 = wp.sentences[1]
     click_row(wp, 1)
-    wp.wait_for_function("document.querySelector('audio').currentTime >= 3.0")
+    wp.wait_for_function(
+        "document.querySelector('audio').currentTime >= %f" % (s1.clip_start + 0.6)
+    )
     press_pause(wp)
+    snaps = wp.evaluate("window.__snaps")
+    assert all(row != 0 for smp in snaps for row, _ in smp["lit"]), snaps
+    last_word = wp.sentences[0].words[-1]
+    assert last_word[1] <= s1.clip_start - DELAY < last_word[2]  # the seed is set up as intended
+
+
+def test_continuous_resume_does_not_relight_word_that_ended_before_pause(wp):
+    # "four" [2.2, 2.9] is lit while currentTime is 2.6-3.3. Pause at ~3.05 (it was lit), resume:
+    # it must not be lit again (its audio ended before the resume position).
+    set_mode(wp, "continuous")
+    wp.evaluate(WATCH_JS)
+    click_row(wp, 0)
+    wp.wait_for_function("document.querySelector('audio').currentTime >= 3.05", timeout=15000)
+    press_pause(wp)
+    paused_at = wp.evaluate("document.querySelector('audio').currentTime")
+    assert paused_at < 3.25, paused_at  # still inside the window where "four" would re-light
     assert any(row == 0 and k == 3 for s in wp.evaluate("window.__snaps") for row, k in s["lit"])
+    wp.evaluate("window.__snaps = []")
+    wp.click("#btn-play")
+    assert toggle(wp) == PLAYING
+    wp.wait_for_function(
+        "document.querySelector('audio').currentTime >= %f" % (paused_at + 0.3), timeout=15000
+    )
+    press_pause(wp)
+    snaps = wp.evaluate("window.__snaps")
+    assert all(row != 0 for smp in snaps for row, _ in smp["lit"]), snaps
 
 
 # f. continuous: previous row's last word lights up after the row switch

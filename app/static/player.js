@@ -5,6 +5,7 @@ import { formatClock } from "./format.js";
 const REPEAT_DELAY_MS = 500;
 // The spoken word is lit this long after its Whisper timestamp (word-highlight design §2, W6).
 const HIGHLIGHT_DELAY_SECONDS = 0.4;
+const ORIGIN_TOLERANCE_SECONDS = 0.05; // currentTime jitter around a play/seek origin
 const CONTEXT_KEY = "mta.contextN";
 const CONTEXT_DEFAULT = 3;
 const FALLBACK_ERROR = "翻譯失敗，請重試";
@@ -257,6 +258,9 @@ export function mountPlayer(root, videoId) {
     // Word highlight (W1): at most one `.word-now`. Searched only in the current sentence, plus the
     // previous one in continuous mode (its last word may still be sounding after the row switch).
     let litSpan = null;
+    // audio.currentTime when the current playback run started / the position last jumped. Only words
+    // whose audio began at or after it were actually played in this run (W1).
+    let playOrigin = 0;
     function setLit(span) {
       if (span === litSpan) return;
       if (litSpan) litSpan.classList.remove("word-now");
@@ -274,7 +278,9 @@ export function mountPlayer(root, videoId) {
       for (const i of scope) {
         const words = wordTimes[i];
         if (!words) continue;
-        const hit = words.find((w) => w.start <= t && t < w.end);
+        const hit = words.find(
+          (w) => w.start <= t && t < w.end && w.start >= playOrigin - ORIGIN_TOLERANCE_SECONDS,
+        );
         if (hit) {
           setLit(hit.span);
           return;
@@ -299,6 +305,8 @@ export function mountPlayer(root, videoId) {
     }
 
     function playAudio() {
+      // the `play` event is queued asynchronously; a frame may run before it
+      if (audio.paused) playOrigin = audio.currentTime;
       audio.play().catch(() => {
         // autoplay blocked / interrupted: reflect the real state and stop the loop
         updateToggle();
@@ -317,6 +325,7 @@ export function mountPlayer(root, videoId) {
       setCurrent(i);
       leadIn = i;
       audio.currentTime = sentences[i].clip_start;
+      playOrigin = audio.currentTime;
       playAudio();
     }
 
@@ -416,6 +425,7 @@ export function mountPlayer(root, videoId) {
     });
 
     audio.addEventListener("play", () => {
+      playOrigin = audio.currentTime;
       updateToggle();
       startLoop();
     });
@@ -435,6 +445,9 @@ export function mountPlayer(root, videoId) {
       setLit(null);
       updateToggle(); // continuous: ended counts as not playing, so this shows 播放
       updateClock();
+    });
+    audio.addEventListener("seeked", () => {
+      playOrigin = audio.currentTime;
     });
     for (const name of ["loadedmetadata", "durationchange", "seeked", "pause"]) {
       audio.addEventListener(name, updateClock);

@@ -345,7 +345,18 @@ def test_spread_output_is_contiguous_non_decreasing_and_keeps_text(seed):
     out = spread_collapsed(words)
     assert len(out) == len(words)
     assert [x[0] for x in out] == [x[0] for x in words]
-    prev_start = -1.0
+    prev_end = -1.0
+    for _, a, b in out:
+        assert a <= b
+        assert a >= prev_end - 1e-9  # inputs are non-overlapping, so the output must stay so
+        prev_end = b
+
+
+def test_spread_reversed_timestamps_never_interpolate_backwards():
+    words = [("a", 5.0, 4.0), (" bb", 4.0, 3.0), (" ccc", 3.0, 2.0)]  # every word end < start
+    out = spread_collapsed(words)
+    assert [x[0] for x in out] == [x[0] for x in words]
+    prev_start = float("-inf")
     for _, a, b in out:
         assert a <= b
         assert a >= prev_start

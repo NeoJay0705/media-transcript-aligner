@@ -77,8 +77,14 @@ export function mountSettings(root) {
   });
 
   function applyPrompt(body) {
-    defaultPrompt = body.default_translation_prompt ?? defaultPrompt;
-    promptInput.value = body.translation_prompt ?? promptInput.value;
+    if (
+      typeof body?.translation_prompt !== "string" ||
+      typeof body?.default_translation_prompt !== "string"
+    ) {
+      return; // malformed body: keep the previous state so a later save cannot wipe the prompt
+    }
+    defaultPrompt = body.default_translation_prompt;
+    promptInput.value = body.translation_prompt;
     promptLoaded = true;
   }
 

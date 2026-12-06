@@ -59,6 +59,7 @@ def spread_collapsed(words: list[tuple[str, float, float]]) -> list[tuple[str, f
         if hi - lo < MIN_WORD_SECONDS * len(run) and n is not None:
             hi = t[n][1]
             run = [*run, n]
+        hi = max(hi, lo)  # reversed input timestamps must not interpolate backwards
         weights = [max(1, sum(c.isalnum() for c in words[k][0])) for k in run]
         total = sum(weights)
         acc = 0

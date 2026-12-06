@@ -1,6 +1,6 @@
 # Tasks：media-transcript-aligner
 
-狀態：第 2 版（已依 review-agent-fable 審查修訂，待使用者確認修訂項目）
+狀態：第 2 版，使用者已確認（含 §7.3 畫面）；實作中
 設計：docs/design/20261206-1437-media-transcript-aligner-design.md
 需求：docs/requirements/20261206-0133-media-transcript-aligner.md
 

@@ -1,6 +1,7 @@
 """Shared pieces for the Playwright tests: live server, fake pipeline, fixtures, seeding."""
 
 import asyncio
+import json
 import shutil
 import socket
 import subprocess
@@ -86,8 +87,11 @@ def seed_video(
     last_opened_at: float | None = None,
     sentences: list[Sentence] | None = None,
     audio: Path | int | None = None,
+    with_words: bool = False,
 ) -> None:
-    """Insert a row (and optionally sentences + audio file). Call before the server starts."""
+    """Insert a row (and optionally sentences + audio file). Call before the server starts.
+
+    with_words=True stores each sentence's `words` (empty -> NULL); by default words stay NULL."""
     conn = db.connect(data_dir)
     try:
         db.init_schema(conn)
@@ -108,9 +112,18 @@ def seed_video(
         )
         for s in sentences or []:
             conn.execute(
-                "INSERT INTO sentences(video_id, idx, start, end, clip_start, clip_end, text)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (video_id, s.idx, s.start, s.end, s.clip_start, s.clip_end, s.text),
+                "INSERT INTO sentences(video_id, idx, start, end, clip_start, clip_end, text,"
+                " words) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    video_id,
+                    s.idx,
+                    s.start,
+                    s.end,
+                    s.clip_start,
+                    s.clip_end,
+                    s.text,
+                    json.dumps([list(w) for w in s.words]) if with_words and s.words else None,
+                ),  # fmt: skip
             )
     finally:
         conn.close()

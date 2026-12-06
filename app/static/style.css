@@ -73,6 +73,7 @@ button:disabled { opacity: 0.5; cursor: default; }
 .row .time { flex: none; width: 5.5em; color: var(--muted); font-variant-numeric: tabular-nums; }
 .row .time, .row .text { cursor: pointer; }
 .row .content { flex: 1; min-width: 0; }
+.w.word-now { background: #8fd3ff; border-radius: 4px; }
 .row .tr-line { display: flex; gap: 12px; align-items: baseline; justify-content: space-between; margin-top: 2px; }
 .row .tr-main { flex: 1; min-width: 0; }
 .row .tr-text { color: #0b5d3b; }

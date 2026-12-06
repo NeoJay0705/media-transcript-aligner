@@ -3,6 +3,8 @@
 import { formatClock } from "./format.js";
 
 const REPEAT_DELAY_MS = 500;
+// The spoken word is lit this long after its Whisper timestamp (word-highlight design §2, W6).
+const HIGHLIGHT_DELAY_SECONDS = 0.4;
 const CONTEXT_KEY = "mta.contextN";
 const CONTEXT_DEFAULT = 3;
 const FALLBACK_ERROR = "翻譯失敗，請重試";
@@ -44,6 +46,37 @@ function el(tag, props = {}, children = []) {
   Object.assign(node, props);
   for (const child of children) node.append(child);
   return node;
+}
+
+// Content of a `.text` element for one sentence: one <span class="w"> per word, the whitespace
+// between words as plain text nodes outside the spans. Returns { nodes, times } or null when the
+// sentence has no usable words (then the caller renders plain text). Each span carries its word's
+// start/end in `times`. The text content always equals
+// `text` exactly; if the words do not reassemble to it, null is returned.
+function buildWordNodes(text, words) {
+  if (!Array.isArray(words) || words.length === 0) return null;
+  const nodes = [];
+  const times = [];
+  let pending = ""; // whitespace seen since the last span
+  for (const word of words) {
+    const raw = String(word[0]);
+    const lead = raw.match(/^\s*/)[0];
+    const trail = raw.slice(lead.length).match(/\s*$/)[0];
+    const body = raw.slice(lead.length, raw.length - trail.length);
+    pending += lead;
+    if (body !== "") {
+      if (times.length > 0 && pending !== "") nodes.push(document.createTextNode(pending));
+      pending = "";
+      const span = el("span", { className: "w", textContent: body });
+      nodes.push(span);
+      times.push({ start: word[1], end: word[2], span });
+    }
+    pending += trail;
+  }
+  if (times.length === 0) return null;
+  const rendered = nodes.map((n) => n.textContent).join("");
+  if (rendered !== text) return null;
+  return { nodes, times };
 }
 
 export function mountPlayer(root, videoId) {
@@ -140,14 +173,21 @@ export function mountPlayer(root, videoId) {
     // Translation line under a sentence. Its elements must not use the .time/.text classes, which
     // are the only click targets that start playback.
     const list = el("div", { id: "sentence-list", className: "sentences" });
-    const rows = sentences.map((s) => {
+    // wordTimes[i]: [{ start, end, span }] for sentence i, or null when it has no word timings
+    const wordTimes = [];
+    const rows = sentences.map((s, i) => {
+      const built = buildWordNodes(s.text, s.words);
+      wordTimes[i] = built ? built.times : null;
+      const textEl = el("span", { className: "text" });
+      if (built) textEl.append(...built.nodes);
+      else textEl.textContent = s.text;
       const trText = el("span", { className: "tr-text" });
       const trError = el("span", { className: "tr-error", role: "alert" });
       const trBtn = el("button", { type: "button", className: "tr-btn" });
       const row = el("div", { className: "row" }, [
         el("span", { className: "time", textContent: formatClock(s.start) }),
         el("div", { className: "content" }, [
-          el("span", { className: "text", textContent: s.text }),
+          textEl,
           el("div", { className: "tr-line" }, [
             el("div", { className: "tr-main" }, [trText, trError]),
             trBtn,
@@ -214,6 +254,35 @@ export function mountPlayer(root, videoId) {
       }
     }
 
+    // Word highlight (W1): at most one `.word-now`. Searched only in the current sentence, plus the
+    // previous one in continuous mode (its last word may still be sounding after the row switch).
+    let litSpan = null;
+    function setLit(span) {
+      if (span === litSpan) return;
+      if (litSpan) litSpan.classList.remove("word-now");
+      litSpan = span;
+      if (span) span.classList.add("word-now");
+    }
+
+    function updateHighlight() {
+      if (stopped || sentences.length === 0 || audio.paused || audio.ended) {
+        setLit(null);
+        return;
+      }
+      const t = audio.currentTime - HIGHLIGHT_DELAY_SECONDS;
+      const scope = mode === "continuous" && current > 0 ? [current, current - 1] : [current];
+      for (const i of scope) {
+        const words = wordTimes[i];
+        if (!words) continue;
+        const hit = words.find((w) => w.start <= t && t < w.end);
+        if (hit) {
+          setLit(hit.span);
+          return;
+        }
+      }
+      setLit(null);
+    }
+
     function updateToggle() {
       // an ended <audio> reports paused === false, but it is not playing
       const playing = (!audio.paused && !audio.ended) || repeatTimer !== 0;
@@ -244,6 +313,7 @@ export function mountPlayer(root, videoId) {
 
     function startFrom(i) {
       cancelRepeat();
+      setLit(null);
       setCurrent(i);
       leadIn = i;
       audio.currentTime = sentences[i].clip_start;
@@ -298,6 +368,7 @@ export function mountPlayer(root, videoId) {
     function tick() {
       rafId = 0;
       check();
+      updateHighlight();
       updateClock();
       if (!stopped && !audio.paused && !audio.ended) rafId = requestAnimationFrame(tick);
     }
@@ -317,6 +388,7 @@ export function mountPlayer(root, videoId) {
         // 暫停 (the old 停止): pause and cancel a pending repeat
         cancelRepeat();
         audio.pause();
+        setLit(null);
         updateToggle();
         return;
       }
@@ -340,6 +412,7 @@ export function mountPlayer(root, videoId) {
       leadIn = null;
       mode = event.target.value;
       check();
+      updateHighlight();
     });
 
     audio.addEventListener("play", () => {
@@ -347,14 +420,19 @@ export function mountPlayer(root, videoId) {
       startLoop();
     });
     audio.addEventListener("playing", startLoop);
-    audio.addEventListener("pause", updateToggle);
+    audio.addEventListener("pause", () => {
+      setLit(null);
+      updateToggle();
+    });
     audio.addEventListener("timeupdate", () => {
       check();
+      updateHighlight();
       updateClock();
     });
     audio.addEventListener("ended", () => {
       leadIn = null;
       if (mode !== "continuous") reachedClipEnd();
+      setLit(null);
       updateToggle(); // continuous: ended counts as not playing, so this shows 播放
       updateClock();
     });
@@ -367,6 +445,7 @@ export function mountPlayer(root, videoId) {
 
     return () => {
       stopped = true;
+      setLit(null);
       cancelRepeat();
       if (rafId) cancelAnimationFrame(rafId);
       rafId = 0;

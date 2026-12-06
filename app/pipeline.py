@@ -64,10 +64,15 @@ def punctuate(raw_words: list[RawWord]) -> list[Word]:
 
 
 def run_pipeline(
-    video_id: str, dest_dir: Path, on_stage: Callable[[str, float], None]
+    video_id: str,
+    dest_dir: Path,
+    on_stage: Callable[[str, float], None],
+    on_title: Callable[[str], None] | None = None,
 ) -> PipelineResult:
     on_stage("downloading", 0)
     dl = download_audio(video_id, dest_dir, lambda p: on_stage("downloading", p))
+    if on_title is not None:
+        on_title(dl.title)
     on_stage("downloading", 100)
 
     on_stage("transcribing", 0)

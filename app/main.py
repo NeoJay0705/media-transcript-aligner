@@ -278,6 +278,8 @@ def create_app(
             raise ApiError(429, "quota_exceeded", "已達額度上限，稍後再試") from None
         except translate.InvalidApiKey:
             raise ApiError(400, "invalid_api_key", "API key 無效") from None
+        except translate.LlmTimeout:
+            raise ApiError(504, "llm_timeout", "翻譯逾時，請重試或改用較快的模型") from None
         except translate.LlmError:
             raise ApiError(502, "llm_error", "翻譯失敗，請重試") from None
         conn = open_db()

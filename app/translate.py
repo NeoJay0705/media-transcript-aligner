@@ -14,6 +14,10 @@ class LlmError(Exception):
     """Upstream failure (network, timeout, 5xx, malformed or empty reply)."""
 
 
+class LlmTimeout(LlmError):
+    """Upstream request timed out."""
+
+
 class QuotaExceeded(LlmError):
     """HTTP 429."""
 
@@ -52,6 +56,8 @@ def translate(
                 headers={"Authorization": f"Bearer {api_key}"},
                 json={"model": model, "messages": messages},
             )
+    except httpx.TimeoutException as exc:
+        raise LlmTimeout(f"upstream request timed out: {type(exc).__name__}") from None
     except httpx.HTTPError as exc:
         raise LlmError(f"upstream request failed: {type(exc).__name__}") from None
     status = resp.status_code

@@ -179,7 +179,8 @@ ERRORS = [
     pytest.param(dict(status=403, body="no"), 400, "invalid_api_key", id="403"),
     pytest.param(dict(status=400, body="bad request"), 502, "llm_error", id="400-other"),
     pytest.param(dict(status=500, body="boom"), 502, "llm_error", id="500"),
-    pytest.param(dict(exc=httpx.ReadTimeout("slow")), 502, "llm_error", id="timeout"),
+    pytest.param(dict(exc=httpx.ReadTimeout("slow")), 504, "llm_timeout", id="timeout"),
+    pytest.param(dict(exc=httpx.ConnectTimeout("slow")), 504, "llm_timeout", id="connect-timeout"),
     pytest.param(dict(exc=httpx.ConnectError("down")), 502, "llm_error", id="network"),
     pytest.param(dict(content=""), 502, "llm_error", id="empty"),
     pytest.param(dict(content="   \n"), 502, "llm_error", id="blank"),
@@ -210,6 +211,9 @@ def test_error_messages(keyed, upstream):
     assert tr(keyed, 0).json()["message"] == "API key 無效"
     upstream.status = 500
     assert tr(keyed, 0).json()["message"] == "翻譯失敗，請重試"
+    upstream.status = 200
+    upstream.exc = httpx.ReadTimeout("slow")
+    assert tr(keyed, 0).json()["message"] == "翻譯逾時，請重試或改用較快的模型"
 
 
 @pytest.mark.parametrize("bad_key", ["金鑰-key", "ab\u200bcd", "a\nb"])
@@ -235,8 +239,8 @@ def test_no_key(client, upstream):
 
 def test_settings_flow(client, data_dir):
     r = client.get("/api/settings")
-    assert r.json() == {"model": "gemini-3.8-flash", "api_key_set": False}
-    assert config.DEFAULT_MODEL == "gemini-3.8-flash"
+    assert r.json() == {"model": "gemini-3.5-flash-lite", "api_key_set": False}
+    assert config.DEFAULT_MODEL == "gemini-3.5-flash-lite"
     assert not (data_dir / "settings.json").exists()
 
     r = client.put("/api/settings", json={"api_key": KEY, "model": "m1"})

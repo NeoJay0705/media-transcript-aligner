@@ -15,4 +15,4 @@ GEMINI_BASE_URL = (
     os.environ.get("MTA_GEMINI_BASE_URL")
     or "https://generativelanguage.googleapis.com/v1beta/openai"
 )
-DEFAULT_MODEL = "gemini-3.8-flash"
+DEFAULT_MODEL = "gemini-3.5-flash-lite"

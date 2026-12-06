@@ -245,7 +245,7 @@ YouTube 網址支援：`youtube.com/watch?v=`、`youtu.be/`、`youtube.com/short
 ## 8. 翻譯（迭代 2）
 
 - 端點：`POST https://generativelanguage.googleapis.com/v1beta/openai/chat/completions`，Bearer = API key。測試時可用環境變數把 base URL 換成假的上游服務。
-- 模型：設定頁的文字欄位。暫定預設 `gemini-3.8-flash`（官方價目頁標示有免費層）；T-T3 用使用者的 key 實測後確定。
+- 模型：設定頁的文字欄位。預設 `gemini-3.5-flash-lite`（T-T3 實測：約 0.6 秒回應，官方定位適合翻譯，有免費層）。`gemini-3.8-flash` 免費層實測需約 165 秒（降低思考強度也一樣），超過逾時。不提供思考強度設定，用模型預設值。
 - 提示詞（A5，固定）：
   - system：專業譯者；把「目標句」翻成繁體中文（台灣用語）；上下文只用來理解；只輸出譯文。
   - user：`Context:` 第 `max(0, idx − N)` 到 `idx − 1` 句的原文（N 為畫面設定，預設 3，輸入限制 0–10）；`Target:` 第 idx 句。
@@ -257,7 +257,8 @@ YouTube 網址支援：`youtube.com/watch?v=`、`youtu.be/`、`youtube.com/short
 | 未設定 API key | 400 `no_api_key` | 「請先到設定頁填入 API key」 |
 | Gemini 回 429 | 429 `quota_exceeded` | 「已達額度上限，稍後再試」（Q20） |
 | key 無效（Gemini 回 400 且內容含 `API_KEY_INVALID` 或 `API key not valid`，或 401/403；或 key 含非 ASCII 可見字元而無法送出） | 400 `invalid_api_key` | 「API key 無效」 |
-| 其他錯誤 / 逾時 / 空內容 | 502 `llm_error` | 「翻譯失敗，請重試」 |
+| 逾時（30 秒） | 504 `llm_timeout` | 「翻譯逾時，請重試或改用較快的模型」 |
+| 其他錯誤 / 空內容 | 502 `llm_error` | 「翻譯失敗，請重試」 |
 
 - API key 只存在 `data/settings.json`（用 `os.open(..., 0o600)` 建立），API 回應與 log 都不包含 key（R20）。
 

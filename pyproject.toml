@@ -34,6 +34,7 @@ explicit = true
 [tool.pytest.ini_options]
 addopts = "-m 'not gpu'"
 testpaths = ["tests"]
+pythonpath = ["."]
 markers = [
     "gpu: needs GPU, models and/or network",
     "e2e: needs a headless browser (Playwright)",

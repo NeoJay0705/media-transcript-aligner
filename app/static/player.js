@@ -8,7 +8,9 @@ const CONTEXT_DEFAULT = 3;
 const FALLBACK_ERROR = "翻譯失敗，請重試";
 
 function clampContext(value) {
-  const n = Number.parseInt(value, 10);
+  const raw = String(value).trim();
+  if (raw === "") return CONTEXT_DEFAULT;
+  const n = Math.trunc(Number(raw));
   if (!Number.isFinite(n)) return CONTEXT_DEFAULT;
   return Math.min(10, Math.max(0, n));
 }
@@ -121,14 +123,19 @@ export function mountPlayer(root, videoId) {
       value: String(storedContext()),
     });
     const contextLabel = el("label", { className: "context" }, ["上下文句數 N：", contextInput]);
-    contextInput.addEventListener("input", () => {
-      if (contextInput.value.trim() === "") return;
+    // Clamp to an integer 0-10 (blank -> 3), show it, and remember it: the displayed, sent and
+    // reloaded values always agree.
+    function commitContext() {
+      const n = clampContext(contextInput.value);
+      contextInput.value = String(n);
       try {
-        localStorage.setItem(CONTEXT_KEY, String(clampContext(contextInput.value)));
+        localStorage.setItem(CONTEXT_KEY, String(n));
       } catch {
         // storage unavailable: the value just is not remembered
       }
-    });
+      return n;
+    }
+    contextInput.addEventListener("change", commitContext);
 
     // Translation line under a sentence. Its elements must not use the .time/.text classes, which
     // are the only click targets that start playback.
@@ -160,11 +167,7 @@ export function mountPlayer(root, videoId) {
         trBtn.disabled = true;
         trBtn.textContent = "翻譯中…";
         trError.replaceChildren();
-        const result = await requestTranslation(
-          video.id,
-          s.idx,
-          clampContext(contextInput.value),
-        );
+        const result = await requestTranslation(video.id, s.idx, commitContext());
         pending = false;
         trBtn.disabled = false;
         if (result.ok) {
@@ -212,7 +215,8 @@ export function mountPlayer(root, videoId) {
     }
 
     function updateToggle() {
-      const playing = !audio.paused || repeatTimer !== 0;
+      // an ended <audio> reports paused === false, but it is not playing
+      const playing = (!audio.paused && !audio.ended) || repeatTimer !== 0;
       playBtn.dataset.state = playing ? "playing" : "paused";
       playBtn.textContent = playing ? "❚❚ 暫停" : "▶ 播放";
     }
@@ -226,7 +230,14 @@ export function mountPlayer(root, videoId) {
     }
 
     function playAudio() {
-      audio.play().catch(() => {});
+      audio.play().catch(() => {
+        // autoplay blocked / interrupted: reflect the real state and stop the loop
+        updateToggle();
+        if (audio.paused && rafId) {
+          cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+      });
       updateToggle();
       startLoop();
     }
@@ -288,7 +299,7 @@ export function mountPlayer(root, videoId) {
       rafId = 0;
       check();
       updateClock();
-      if (!stopped && !audio.paused) rafId = requestAnimationFrame(tick);
+      if (!stopped && !audio.paused && !audio.ended) rafId = requestAnimationFrame(tick);
     }
 
     function startLoop() {
@@ -344,7 +355,7 @@ export function mountPlayer(root, videoId) {
     audio.addEventListener("ended", () => {
       leadIn = null;
       if (mode !== "continuous") reachedClipEnd();
-      updateToggle();
+      updateToggle(); // continuous: ended counts as not playing, so this shows 播放
       updateClock();
     });
     for (const name of ["loadedmetadata", "durationchange", "seeked", "pause"]) {

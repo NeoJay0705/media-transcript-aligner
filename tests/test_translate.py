@@ -169,6 +169,12 @@ ERRORS = [
         "invalid_api_key",
         id="400-key-invalid",
     ),
+    pytest.param(
+        dict(status=400, body="API key not valid. Please pass a valid API key."),
+        400,
+        "invalid_api_key",
+        id="400-key-not-valid",
+    ),
     pytest.param(dict(status=401, body="no"), 400, "invalid_api_key", id="401"),
     pytest.param(dict(status=403, body="no"), 400, "invalid_api_key", id="403"),
     pytest.param(dict(status=400, body="bad request"), 502, "llm_error", id="400-other"),
@@ -204,6 +210,17 @@ def test_error_messages(keyed, upstream):
     assert tr(keyed, 0).json()["message"] == "API key 無效"
     upstream.status = 500
     assert tr(keyed, 0).json()["message"] == "翻譯失敗，請重試"
+
+
+@pytest.mark.parametrize("bad_key", ["金鑰-key", "ab\u200bcd", "a\nb"])
+def test_non_ascii_printable_key_is_invalid_without_network(client, upstream, bad_key):
+    assert client.put("/api/settings", json={"api_key": bad_key}).status_code == 200
+    r = tr(client, 0)
+    assert (r.status_code, r.json()["error"]) == (400, "invalid_api_key")
+    assert r.json()["message"] == "API key 無效"
+    assert upstream.requests == []
+    assert bad_key not in r.text
+    assert translations(client)[0] is None
 
 
 def test_no_key(client, upstream):

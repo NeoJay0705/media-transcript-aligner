@@ -2,6 +2,7 @@
 
 import json
 import threading
+import time
 
 import httpx
 import pytest
@@ -18,12 +19,17 @@ class FakeUpstream:
 
     def __init__(self) -> None:
         self.requests: list[dict] = []
+        self.auth: list[str | None] = []  # Authorization header of each request
+        self.models: list[str] = []  # "model" of each request
         self.status = 200
         self.content = "譯文一"
         self.gate: threading.Event | None = None  # when set, replies wait until it is set
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
-        self.requests.append(json.loads(request.content))
+        body = json.loads(request.content)
+        self.requests.append(body)
+        self.auth.append(request.headers.get("Authorization"))
+        self.models.append(body["model"])
         if self.gate is not None:
             assert self.gate.wait(10), "test gate timeout"
         if self.status != 200:
@@ -184,6 +190,39 @@ def test_context_n_from_input(player, upstream, seeded):
     assert player.input_value("#context-n") == "1"
 
 
+# the N input is clamped to an integer 0-10 (blank -> 3); shown, sent and reloaded values agree
+def test_context_n_clamped_shown_sent_and_persisted(player, upstream):
+    player.fill("#context-n", "99")
+    player.press("#context-n", "Tab")  # blur -> change
+    assert player.input_value("#context-n") == "10"
+    with player.expect_request("**/translate") as info:
+        player.click(f"{row(3)} .tr-btn")
+    assert json.loads(info.value.post_data) == {"context_n": 10}
+    wait_button(player, 3, "重新翻譯")
+    player.reload()
+    player.wait_for_selector(".row")
+    assert player.input_value("#context-n") == "10"
+
+    # blank -> default 3, also written back and remembered
+    player.fill("#context-n", "")
+    player.press("#context-n", "Tab")
+    assert player.input_value("#context-n") == "3"
+    player.reload()
+    player.wait_for_selector(".row")
+    assert player.input_value("#context-n") == "3"
+
+    # no blur before clicking 翻譯: the sent value is still clamped, shown and persisted
+    player.fill("#context-n", "-5")
+    with player.expect_request("**/translate") as info:
+        player.click(f"{row(4)} .tr-btn")
+    assert json.loads(info.value.post_data) == {"context_n": 0}
+    assert player.input_value("#context-n") == "0"
+    wait_button(player, 4, "重新翻譯")
+    player.reload()
+    player.wait_for_selector(".row")
+    assert player.input_value("#context-n") == "0"
+
+
 def test_default_context_is_three(player, upstream, seeded):
     player.click(f"{row(4)} .tr-btn")
     wait_button(player, 4, "重新翻譯")
@@ -292,6 +331,59 @@ def test_settings_page_saves_key_and_model(server, new_page):
     # back link returns home
     page.click("a.back")
     page.wait_for_selector("#history")
+
+
+# controls stay disabled until the initial GET /api/settings settles
+def test_settings_controls_disabled_until_initial_load(server, new_page):
+    page = new_page()
+    held = []
+
+    def handler(route):
+        if route.request.method == "GET":
+            held.append(route)  # hold the initial load
+        else:
+            route.continue_()
+
+    page.route("**/api/settings", handler)
+    page.goto(f"{server.url}/#/settings")
+    page.wait_for_selector("#settings-form")
+    deadline = time.time() + 10
+    while not held and time.time() < deadline:
+        page.wait_for_timeout(20)
+    assert held, "initial GET /api/settings was not issued"
+    for sel in ("#save-btn", "#api-key", "#model"):
+        assert page.is_disabled(sel), sel
+    held[0].continue_()
+    page.wait_for_selector("#key-status:not(:empty)")
+    for sel in ("#save-btn", "#api-key", "#model"):
+        assert page.is_enabled(sel), sel
+
+
+def test_settings_controls_enabled_after_failed_initial_load(server, new_page):
+    page = new_page()
+    page.route("**/api/settings", lambda route: route.abort())
+    page.goto(f"{server.url}/#/settings")
+    page.wait_for_function("document.getElementById('save-status').textContent === '無法載入設定'")
+    for sel in ("#save-btn", "#api-key", "#model"):
+        assert page.is_enabled(sel), sel
+
+
+# key + model saved through the settings UI are what the upstream receives
+def test_settings_ui_key_and_model_reach_upstream(server, new_page, upstream):
+    page = new_page()
+    page.goto(f"{server.url}/#/settings")
+    page.wait_for_selector("#key-status:not(:empty)")
+    page.wait_for_selector("#save-btn:not([disabled])")
+    page.fill("#api-key", KEY)
+    page.fill("#model", "ui-model-7")
+    page.click("#save-btn")
+    page.wait_for_function("document.getElementById('save-status').textContent === '已儲存'")
+    page.goto(f"{server.url}/#/v/{PLAYER_VIDEO_ID}")
+    page.wait_for_selector(".row")
+    page.click(f"{row(2)} .tr-btn")
+    wait_button(page, 2, "重新翻譯")
+    assert upstream.auth == [f"Bearer {KEY}"]
+    assert upstream.models == ["ui-model-7"]
 
 
 def test_home_has_settings_link(server, new_page):

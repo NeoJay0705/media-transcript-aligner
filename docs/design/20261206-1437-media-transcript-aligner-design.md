@@ -256,7 +256,7 @@ YouTube 網址支援：`youtube.com/watch?v=`、`youtu.be/`、`youtube.com/short
 |------|------|------|
 | 未設定 API key | 400 `no_api_key` | 「請先到設定頁填入 API key」 |
 | Gemini 回 429 | 429 `quota_exceeded` | 「已達額度上限，稍後再試」（Q20） |
-| key 無效（Gemini 回 400 且內容含 `API_KEY_INVALID`，或 401/403） | 400 `invalid_api_key` | 「API key 無效」 |
+| key 無效（Gemini 回 400 且內容含 `API_KEY_INVALID` 或 `API key not valid`，或 401/403；或 key 含非 ASCII 可見字元而無法送出） | 400 `invalid_api_key` | 「API key 無效」 |
 | 其他錯誤 / 逾時 / 空內容 | 502 `llm_error` | 「翻譯失敗，請重試」 |
 
 - API key 只存在 `data/settings.json`（用 `os.open(..., 0o600)` 建立），API 回應與 log 都不包含 key（R20）。

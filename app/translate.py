@@ -30,6 +30,10 @@ def build_messages(context: list[str], target: str) -> list[dict]:
     ]
 
 
+def _key_rejected(body: str) -> bool:
+    return "API_KEY_INVALID" in body or "api key not valid" in body.lower()
+
+
 def translate(
     api_key: str,
     model: str,
@@ -38,6 +42,8 @@ def translate(
     transport: httpx.BaseTransport | None = None,
     timeout: float = 30.0,
 ) -> str:
+    if not api_key or any(not 0x21 <= ord(c) <= 0x7E for c in api_key):
+        raise InvalidApiKey("invalid api key")  # cannot be sent as an HTTP header value
     url = base_url.rstrip("/") + "/chat/completions"
     try:
         with httpx.Client(transport=transport, timeout=timeout) as client:
@@ -51,7 +57,7 @@ def translate(
     status = resp.status_code
     if status == 429:
         raise QuotaExceeded("quota exceeded")
-    if status in (401, 403) or (status == 400 and "API_KEY_INVALID" in resp.text):
+    if status in (401, 403) or (status == 400 and _key_rejected(resp.text)):
         raise InvalidApiKey("invalid api key")
     if not 200 <= status < 300:
         raise LlmError(f"upstream returned HTTP {status}")

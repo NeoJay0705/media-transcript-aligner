@@ -9,6 +9,7 @@ function el(tag, props = {}, children = []) {
 
 export function mountSettings(root) {
   let disposed = false;
+  let generation = 0; // bumped by every save; a load that started earlier must not overwrite it
 
   const keyInput = el("input", {
     id: "api-key",
@@ -19,6 +20,8 @@ export function mountSettings(root) {
   const keyStatus = el("span", { id: "key-status", className: "key-status" });
   const modelInput = el("input", { id: "model", type: "text", autocomplete: "off" });
   const saveBtn = el("button", { type: "submit", id: "save-btn", textContent: "儲存" });
+  // disabled until the initial GET /api/settings settles, so nothing can be saved over unseen values
+  for (const control of [keyInput, modelInput, saveBtn]) control.disabled = true;
   const saveStatus = el("span", { id: "save-status", className: "save-status", role: "status" });
 
   const form = el("form", { id: "settings-form", className: "settings-form" }, [
@@ -53,20 +56,27 @@ export function mountSettings(root) {
   }
 
   async function load() {
+    const startedAt = generation;
     try {
       const res = await fetch("/api/settings");
       const body = await res.json();
       if (disposed) return;
       if (!res.ok) throw new Error("load failed");
-      applyStatus(body);
-      modelInput.value = body.model ?? "";
+      if (generation === startedAt) {
+        applyStatus(body);
+        modelInput.value = body.model ?? "";
+      }
     } catch {
-      if (!disposed) showStatus("無法載入設定", true);
+      if (!disposed && generation === startedAt) showStatus("無法載入設定", true);
+    } finally {
+      if (!disposed) for (const control of [keyInput, modelInput, saveBtn]) control.disabled = false;
     }
   }
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
+    if (saveBtn.disabled) return; // initial load pending or a save in flight
+    generation += 1;
     saveBtn.disabled = true;
     showStatus("");
     try {

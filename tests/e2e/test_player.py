@@ -353,9 +353,11 @@ def test_mode_switch_during_repeat_wait_cancels_replay(player):
     player.wait_for_function(
         "document.querySelector('input[name=mode][value=single]').checked === true"
     )
+    assert toggle(player) == PAUSED  # right after the switch: nothing playing, wait cancelled
     time.sleep(1.2)  # well past the 0.5 s delay
     assert len(events(player, "play")) == 1
     assert is_paused(player)
+    assert toggle(player) == PAUSED
 
 
 # ▶ 播放 in continuous mode resumes from the current position, not from clip_start
@@ -377,6 +379,28 @@ def test_continuous_play_resumes_from_current_position(player):
     assert abs(resumed - pos) < 0.05, (resumed, pos)
     assert abs(resumed - s.clip_start) > 0.5
     press_pause(player)
+
+
+# continuous mode started near the end plays to the end of the audio: toggle goes back to 播放
+def test_continuous_plays_to_end_and_toggle_shows_play(player):
+    last = len(player.sentences) - 1
+    set_mode(player, "continuous")
+    click_row(player, last)
+    wait_events(player, "play", 1)
+    player.wait_for_function(
+        "document.querySelector('audio').ended || document.querySelector('audio').paused",
+        timeout=20000,
+    )
+    player.wait_for_function(
+        "document.getElementById('btn-play').dataset.state === 'paused'", timeout=5000
+    )
+    assert toggle(player) == PAUSED
+    assert player.evaluate(
+        "(() => { const a = document.querySelector('audio'); return a.paused || a.ended; })()"
+    )
+    assert len(events(player, "play")) == 1  # nothing restarted it
+    time.sleep(0.5)
+    assert toggle(player) == PAUSED
 
 
 # a lead-in left over from single/repeat mode must not pin the highlight after a restart

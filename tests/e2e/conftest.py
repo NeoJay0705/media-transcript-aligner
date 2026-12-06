@@ -38,8 +38,8 @@ def start_server(data_dir, pipeline):
     """Factory: seed the data dir first, then call start_server() to get a running LiveServer."""
     servers: list[LiveServer] = []
 
-    def _start() -> LiveServer:
-        server = LiveServer(data_dir, pipeline).start()
+    def _start(**app_kwargs) -> LiveServer:
+        server = LiveServer(data_dir, pipeline, **app_kwargs).start()
         servers.append(server)
         return server
 

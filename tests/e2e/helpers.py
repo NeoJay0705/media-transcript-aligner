@@ -165,13 +165,14 @@ class ControlledPipeline:
 class LiveServer:
     """uvicorn serving create_app(...) in a background thread on a free localhost port."""
 
-    def __init__(self, data_dir: Path, pipeline_fn) -> None:
+    def __init__(self, data_dir: Path, pipeline_fn, **app_kwargs) -> None:
+        """app_kwargs go to create_app (e.g. llm_transport, gemini_base_url)."""
         self.sock = socket.socket()
         self.sock.bind(("127.0.0.1", 0))
         self.port = self.sock.getsockname()[1]
         self.url = f"http://127.0.0.1:{self.port}"
         config = uvicorn.Config(
-            create_app(data_dir, pipeline_fn), log_level="warning", lifespan="on"
+            create_app(data_dir, pipeline_fn, **app_kwargs), log_level="warning", lifespan="on"
         )
         self.server = uvicorn.Server(config)
         self.thread = threading.Thread(

@@ -50,7 +50,10 @@ export function mountHome(root) {
   ]);
 
   root.append(
-    el("header", { className: "topbar" }, [el("h1", { textContent: "media-transcript-aligner" })]),
+    el("header", { className: "topbar" }, [
+      el("h1", { textContent: "media-transcript-aligner" }),
+      el("a", { id: "settings-link", href: "#/settings", textContent: "設定" }),
+    ]),
     el("main", { className: "page" }, [
       form,
       message,

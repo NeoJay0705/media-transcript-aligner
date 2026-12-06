@@ -3,6 +3,39 @@
 import { formatClock } from "./format.js";
 
 const REPEAT_DELAY_MS = 500;
+const CONTEXT_KEY = "mta.contextN";
+const CONTEXT_DEFAULT = 3;
+const FALLBACK_ERROR = "翻譯失敗，請重試";
+
+function clampContext(value) {
+  const n = Number.parseInt(value, 10);
+  if (!Number.isFinite(n)) return CONTEXT_DEFAULT;
+  return Math.min(10, Math.max(0, n));
+}
+
+function storedContext() {
+  try {
+    const raw = localStorage.getItem(CONTEXT_KEY);
+    return raw === null ? CONTEXT_DEFAULT : clampContext(raw);
+  } catch {
+    return CONTEXT_DEFAULT;
+  }
+}
+
+async function requestTranslation(videoId, idx, contextN) {
+  try {
+    const res = await fetch(`/api/videos/${encodeURIComponent(videoId)}/sentences/${idx}/translate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ context_n: contextN }),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (res.ok && typeof body.translation === "string") return { ok: true, translation: body.translation };
+    return { ok: false, error: body.error, message: body.message || FALLBACK_ERROR };
+  } catch {
+    return { ok: false, error: "network", message: FALLBACK_ERROR };
+  }
+}
 
 function el(tag, props = {}, children = []) {
   const node = document.createElement(tag);
@@ -61,9 +94,11 @@ export function mountPlayer(root, videoId) {
       preload: "auto",
       src: `/media/${encodeURIComponent(video.id)}/audio.m4a`,
     });
+    // R22: one toggle. data-state is "playing" (shows 暫停) while audio plays or a repeat wait is
+    // pending, otherwise "paused" (shows 播放).
     const playBtn = el("button", { type: "button", id: "btn-play", textContent: "▶ 播放" });
+    playBtn.dataset.state = "paused";
     const prevBtn = el("button", { type: "button", id: "btn-prev", textContent: "上一句" });
-    const stopBtn = el("button", { type: "button", id: "btn-stop", textContent: "停止" });
     const nextBtn = el("button", { type: "button", id: "btn-next", textContent: "下一句" });
     const clock = el("span", { id: "clock", className: "clock" });
 
@@ -77,13 +112,72 @@ export function mountPlayer(root, videoId) {
       modeGroup.append(el("label", {}, [radio, label]));
     }
 
+    const contextInput = el("input", {
+      type: "number",
+      id: "context-n",
+      min: "0",
+      max: "10",
+      step: "1",
+      value: String(storedContext()),
+    });
+    const contextLabel = el("label", { className: "context" }, ["上下文句數 N：", contextInput]);
+    contextInput.addEventListener("input", () => {
+      if (contextInput.value.trim() === "") return;
+      try {
+        localStorage.setItem(CONTEXT_KEY, String(clampContext(contextInput.value)));
+      } catch {
+        // storage unavailable: the value just is not remembered
+      }
+    });
+
+    // Translation line under a sentence. Its elements must not use the .time/.text classes, which
+    // are the only click targets that start playback.
     const list = el("div", { id: "sentence-list", className: "sentences" });
     const rows = sentences.map((s) => {
+      const trText = el("span", { className: "tr-text" });
+      const trError = el("span", { className: "tr-error", role: "alert" });
+      const trBtn = el("button", { type: "button", className: "tr-btn" });
       const row = el("div", { className: "row" }, [
         el("span", { className: "time", textContent: formatClock(s.start) }),
-        el("span", { className: "text", textContent: s.text }),
+        el("div", { className: "content" }, [
+          el("span", { className: "text", textContent: s.text }),
+          el("div", { className: "tr-line" }, [
+            el("div", { className: "tr-main" }, [trText, trError]),
+            trBtn,
+          ]),
+        ]),
       ]);
       row.dataset.idx = String(s.idx);
+      const render = () => {
+        trText.textContent = s.translation ?? "";
+        trBtn.textContent = s.translation ? "重新翻譯" : "翻譯";
+      };
+      render();
+      let pending = false;
+      trBtn.addEventListener("click", async () => {
+        if (pending) return;
+        pending = true;
+        trBtn.disabled = true;
+        trBtn.textContent = "翻譯中…";
+        trError.replaceChildren();
+        const result = await requestTranslation(
+          video.id,
+          s.idx,
+          clampContext(contextInput.value),
+        );
+        pending = false;
+        trBtn.disabled = false;
+        if (result.ok) {
+          s.translation = result.translation;
+        } else if (result.error === "no_api_key") {
+          trError.replaceChildren(
+            el("a", { href: "#/settings", textContent: result.message }),
+          );
+        } else {
+          trError.textContent = result.message;
+        }
+        render();
+      });
       return row;
     });
     list.append(...rows);
@@ -93,8 +187,8 @@ export function mountPlayer(root, videoId) {
         el("a", { className: "back", href: "#/", textContent: "← 返回" }),
         el("span", { className: "title", textContent: video.title || video.url }),
       ]),
-      el("div", { className: "controls" }, [playBtn, prevBtn, stopBtn, nextBtn, clock]),
-      modeGroup,
+      el("div", { className: "controls" }, [playBtn, prevBtn, nextBtn, clock]),
+      el("div", { className: "options" }, [modeGroup, contextLabel]),
     ]);
     root.replaceChildren(bar, list, audio);
 
@@ -117,15 +211,23 @@ export function mountPlayer(root, videoId) {
       }
     }
 
+    function updateToggle() {
+      const playing = !audio.paused || repeatTimer !== 0;
+      playBtn.dataset.state = playing ? "playing" : "paused";
+      playBtn.textContent = playing ? "❚❚ 暫停" : "▶ 播放";
+    }
+
     function cancelRepeat() {
       if (repeatTimer) {
         clearTimeout(repeatTimer);
         repeatTimer = 0;
       }
+      updateToggle();
     }
 
     function playAudio() {
       audio.play().catch(() => {});
+      updateToggle();
       startLoop();
     }
 
@@ -164,6 +266,7 @@ export function mountPlayer(root, videoId) {
           playAudio();
         }, REPEAT_DELAY_MS);
       }
+      updateToggle();
     }
 
     function check() {
@@ -193,12 +296,19 @@ export function mountPlayer(root, videoId) {
     }
 
     list.addEventListener("click", (event) => {
-      const hit = event.target.closest(".time, .text");
+      const hit = event.target.closest(".time, .text"); // translation elements never match
       const row = hit?.closest(".row");
       if (row) startFrom(Number(row.dataset.idx));
     });
 
     playBtn.addEventListener("click", () => {
+      if (playBtn.dataset.state === "playing") {
+        // 暫停 (the old 停止): pause and cancel a pending repeat
+        cancelRepeat();
+        audio.pause();
+        updateToggle();
+        return;
+      }
       if (sentences.length === 0) return;
       if (mode === "continuous") {
         cancelRepeat();
@@ -213,10 +323,6 @@ export function mountPlayer(root, videoId) {
     nextBtn.addEventListener("click", () => {
       if (sentences.length > 0) startFrom(Math.min(sentences.length - 1, current + 1));
     });
-    stopBtn.addEventListener("click", () => {
-      cancelRepeat();
-      audio.pause();
-    });
     modeGroup.addEventListener("change", (event) => {
       if (event.target.name !== "mode") return;
       cancelRepeat();
@@ -225,8 +331,12 @@ export function mountPlayer(root, videoId) {
       check();
     });
 
-    audio.addEventListener("play", startLoop);
+    audio.addEventListener("play", () => {
+      updateToggle();
+      startLoop();
+    });
     audio.addEventListener("playing", startLoop);
+    audio.addEventListener("pause", updateToggle);
     audio.addEventListener("timeupdate", () => {
       check();
       updateClock();
@@ -234,6 +344,7 @@ export function mountPlayer(root, videoId) {
     audio.addEventListener("ended", () => {
       leadIn = null;
       if (mode !== "continuous") reachedClipEnd();
+      updateToggle();
       updateClock();
     });
     for (const name of ["loadedmetadata", "durationchange", "seeked", "pause"]) {

@@ -1,6 +1,6 @@
 # Tasks：translation-prompt-editing、word-highlight
 
-狀態：A1–A3、B1–B3、R1–R2 完成；等待 B4 使用者試聽
+狀態：全部完成（A1–A3、B1–B4、R1–R2）
 設計：docs/design/20261206-1947-translation-prompt-editing-design.md、docs/design/20261206-1947-word-highlight-design.md
 
 依序執行；每個 task 驗收通過後才開始下一個，並各自 commit（commit 前做資安檢查）。
@@ -38,3 +38,4 @@ A3 未通過：第 76 句出現亂碼「人們簡 著在奪走你的世界」（
 
 - B1 805f3f6（e2e 輔助程式改用具名欄位 INSERT）；B2 78c80e8；B3 e280b07（GPU 測試通過：擠在一起的字 207 → 61；影片已重新處理，383 句皆有逐字資料，剩 29/8153 字仍很短）。
 - R1 review-agent-neon：無 blocker。R2 修正：連續模式點擊時上一句的字不再亮（playOrigin 規則）、設定頁回應格式異常時不改提示詞狀態、spread_collapsed 防時間倒序、測試改為檢查不重疊；粗體不採用（記入設計 §3）；P7 流程與連續模式播完的測試不補（已被其他測試或程式路徑涵蓋）。
+- B4 使用者試聽 OPZCQk8jF-I：逐字醒目與聲音對得上，可接受（T-W5 通過）。

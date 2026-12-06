@@ -1,0 +1,48 @@
+[project]
+name = "media-transcript-aligner"
+version = "0.1.0"
+description = "Local web app: YouTube audio -> sentence-aligned transcript"
+requires-python = "==3.12.*"
+dependencies = [
+    "fastapi",
+    "uvicorn",
+    "httpx",
+    "yt-dlp[default]",
+    "faster-whisper",
+    "deepmultilingualpunctuation",
+    "transformers<5",
+    "av<17",
+    "torch",
+]
+
+[dependency-groups]
+dev = [
+    "pytest",
+    "ruff",
+    "playwright==1.65.3",
+]
+
+# Blackwell GPUs (sm_120) need the CUDA 12.8 wheels; never resolve torch from PyPI.
+[tool.uv.sources]
+torch = { index = "pytorch-cu128" }
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true
+
+[tool.pytest.ini_options]
+addopts = "-m 'not gpu'"
+testpaths = ["tests"]
+markers = [
+    "gpu: needs GPU, models and/or network",
+    "e2e: needs a headless browser (Playwright)",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+extend-exclude = ["spikes"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]

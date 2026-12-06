@@ -122,7 +122,7 @@ export function mountPlayer(root, videoId) {
       step: "1",
       value: String(storedContext()),
     });
-    const contextLabel = el("label", { className: "context" }, ["上下文句數 N：", contextInput]);
+    const contextLabel = el("label", { className: "context" }, ["上下文句數 N（前後各 N 句）：", contextInput]);
     // Clamp to an integer 0-10 (blank -> 3), show it, and remember it: the displayed, sent and
     // reloaded values always agree.
     function commitContext() {

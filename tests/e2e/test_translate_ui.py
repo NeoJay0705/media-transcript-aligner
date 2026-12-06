@@ -38,6 +38,9 @@ class FakeUpstream:
             200, json={"choices": [{"message": {"role": "assistant", "content": self.content}}]}
         )
 
+    def system_message(self, n: int = -1) -> str:
+        return self.requests[n]["messages"][0]["content"]
+
     def user_message(self, n: int = -1) -> str:
         return self.requests[n]["messages"][1]["content"]
 
@@ -340,6 +343,9 @@ def test_settings_page_saves_key_and_model(server, new_page):
     page.wait_for_selector("#history")
 
 
+SETTINGS_CONTROLS = ("#save-btn", "#api-key", "#model", "#translation-prompt", "#reset-prompt")
+
+
 # controls stay disabled until the initial GET /api/settings settles
 def test_settings_controls_disabled_until_initial_load(server, new_page):
     page = new_page()
@@ -358,11 +364,11 @@ def test_settings_controls_disabled_until_initial_load(server, new_page):
     while not held and time.time() < deadline:
         page.wait_for_timeout(20)
     assert held, "initial GET /api/settings was not issued"
-    for sel in ("#save-btn", "#api-key", "#model"):
+    for sel in SETTINGS_CONTROLS:
         assert page.is_disabled(sel), sel
     held[0].continue_()
     page.wait_for_selector("#key-status:not(:empty)")
-    for sel in ("#save-btn", "#api-key", "#model"):
+    for sel in SETTINGS_CONTROLS:
         assert page.is_enabled(sel), sel
 
 
@@ -373,6 +379,33 @@ def test_settings_controls_enabled_after_failed_initial_load(server, new_page):
     page.wait_for_function("document.getElementById('save-status').textContent === '無法載入設定'")
     for sel in ("#save-btn", "#api-key", "#model"):
         assert page.is_enabled(sel), sel
+    # the prompt was never loaded, so it can be neither edited nor reset
+    for sel in ("#translation-prompt", "#reset-prompt"):
+        assert page.is_disabled(sel), sel
+
+
+# a failed initial load must not let 儲存 wipe a stored custom prompt
+def test_failed_initial_load_save_keeps_custom_prompt(server, new_page):
+    url = f"{server.url}/api/settings"
+    page = new_page()
+    assert page.request.put(url, data={"translation_prompt": "自訂提示詞", "model": "m-old"}).ok
+    page.route(
+        "**/api/settings",
+        lambda route: route.abort() if route.request.method == "GET" else route.continue_(),
+    )
+    page.goto(f"{server.url}/#/settings")
+    page.wait_for_function("document.getElementById('save-status').textContent === '無法載入設定'")
+    assert page.is_disabled("#translation-prompt")
+    page.fill("#model", "m-new")
+    page.click("#save-btn")
+    page.wait_for_function("document.getElementById('save-status').textContent === '已儲存'")
+    saved = page.request.get(url).json()
+    assert saved["translation_prompt"] == "自訂提示詞"
+    assert saved["model"] == "m-new"
+    # the successful PUT delivered the prompt, so the prompt controls are usable now
+    assert page.input_value("#translation-prompt") == "自訂提示詞"
+    assert page.is_enabled("#translation-prompt")
+    assert page.is_enabled("#reset-prompt")
 
 
 # key + model saved through the settings UI are what the upstream receives
@@ -401,3 +434,75 @@ def test_home_has_settings_link(server, new_page):
     page.click("#settings-link")
     page.wait_for_selector("#settings-form")
     assert page.evaluate("location.hash") == "#/settings"
+
+
+# T-PE2 (a): first open shows the default prompt
+def test_settings_shows_default_prompt(server, new_page):
+    page = new_page()
+    default = page.request.get(f"{server.url}/api/settings").json()["default_translation_prompt"]
+    assert default
+    page.goto(f"{server.url}/#/settings")
+    page.wait_for_selector("#key-status:not(:empty)")
+    assert page.input_value("#translation-prompt") == default
+    assert page.inner_text("label[for=translation-prompt]") == "翻譯提示詞"
+    assert "（只影響之後的翻譯；已翻好的句子請按「重新翻譯」）" in page.inner_text("#settings-form")
+    assert page.inner_text("#reset-prompt") == "恢復預設"
+    assert page.get_attribute("#reset-prompt", "type") == "button"
+
+
+# T-PE2 (b): saved custom prompt persists and is the system message of a translation
+def test_custom_prompt_saved_and_used(keyed_server, new_page, upstream):
+    custom = "你是翻譯員。\n只輸出譯文，請用台灣用語。"
+    page = new_page()
+    page.goto(f"{keyed_server.url}/#/settings")
+    page.wait_for_selector("#key-status:not(:empty)")
+    page.wait_for_selector("#save-btn:not([disabled])")
+    page.fill("#translation-prompt", custom)
+    page.click("#save-btn")
+    page.wait_for_function("document.getElementById('save-status').textContent === '已儲存'")
+    page.reload()
+    page.wait_for_selector("#key-status:not(:empty)")
+    assert page.input_value("#translation-prompt") == custom
+    page.goto(f"{keyed_server.url}/#/v/{PLAYER_VIDEO_ID}")
+    page.wait_for_selector(".row")
+    page.click(f"{row(2)} .tr-btn")
+    wait_button(page, 2, "重新翻譯")
+    assert upstream.system_message() == custom
+
+
+# T-PE2 (c): 恢復預設 only fills the textbox; 儲存 makes it effective
+def test_reset_prompt_fills_default_then_save_applies(keyed_server, new_page, upstream):
+    url = f"{keyed_server.url}/api/settings"
+    page = new_page()
+    default = page.request.get(url).json()["default_translation_prompt"]
+    assert page.request.put(url, data={"translation_prompt": "自訂提示詞"}).ok
+    page.goto(f"{keyed_server.url}/#/settings")
+    page.wait_for_selector("#key-status:not(:empty)")
+    page.wait_for_selector("#save-btn:not([disabled])")
+    assert page.input_value("#translation-prompt") == "自訂提示詞"
+
+    sent = []
+    page.on("request", lambda r: sent.append(r.url))
+    page.click("#reset-prompt")
+    assert page.input_value("#translation-prompt") == default
+    assert page.inner_text("#save-status") == "已填入預設，按儲存後生效"
+    page.wait_for_timeout(300)
+    assert sent == []  # no request from 恢復預設
+    assert page.request.get(url).json()["translation_prompt"] == "自訂提示詞"
+
+    page.click("#save-btn")
+    page.wait_for_function("document.getElementById('save-status').textContent === '已儲存'")
+    assert page.request.get(url).json()["translation_prompt"] == default
+    assert page.input_value("#translation-prompt") == default
+    page.goto(f"{keyed_server.url}/#/v/{PLAYER_VIDEO_ID}")
+    page.wait_for_selector(".row")
+    page.click(f"{row(2)} .tr-btn")
+    wait_button(page, 2, "重新翻譯")
+    assert upstream.system_message() == default
+
+
+# T-PE2 (e): the context label explains N
+def test_context_label_mentions_both_sides(player):
+    text = player.inner_text("label.context")
+    assert "前後各 N 句" in text
+    assert text.startswith("上下文句數 N（前後各 N 句）：")

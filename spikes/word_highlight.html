@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>逐字高亮時間戳測試</title>
+<style>
+body{font-family:system-ui,sans-serif;max-width:860px;margin:0 auto;padding:12px;background:#fafafa}
+#bar{position:sticky;top:0;background:#fff;border:1px solid #ccc;padding:8px 12px;border-radius:6px;z-index:5}
+#bar label{margin-right:16px}
+.card{background:#fff;border:1px solid #ddd;border-radius:6px;padding:10px 14px;margin:12px 0}
+.meta{color:#666;font-size:13px;margin-bottom:6px}
+.cat{background:#e8eefc;border-radius:3px;padding:1px 6px;margin-right:8px}
+.card button{margin-right:8px;padding:4px 14px;font-size:14px}
+.text{font-size:20px;line-height:1.8;margin-top:6px}
+.w{padding:1px 2px;border-radius:3px}
+.w.est{text-decoration:underline dotted #c00;text-underline-offset:4px}
+.w.hl{background:#ffe600;font-weight:bold}
+.spd.on{background:#333;color:#fff}
+</style>
+</head>
+<body>
+<h2>Whisper 逐字時間戳聆聽測試</h2>
+<div id="lat" style="font-size:13px;margin:6px 0">瀏覽器回報的輸出延遲：尚未播放（首次點播放後顯示）</div>
+<div id="bar">
+  <label>全域偏移：<input id="off" type="range" min="-500" max="500" step="50" value="0">
+    <b id="offv">0</b> ms</label>
+  <span>播放速度：
+    <button class="spd on" data-s="1">1x</button><button class="spd" data-s="0.75">0.75x</button></span>
+  <div style="font-size:12px;color:#666;margin-top:4px">正值＝高亮較晚出現；負值＝高亮較早出現。若某個固定偏移讓同步明顯變好，代表時間戳有固定位移。</div>
+</div>
+<div id="list">載入中…</div>
+<script>
+const CAT={fast:"語速快",filler:"填充詞多",after_pause:"停頓後",long:"長句",example:"範例"};
+let offset=0, speed=1, cur=null; // cur = {audio,btn,spans,words,raf}
+const fmt=s=>String(Math.floor(s/60)).padStart(2,"0")+":"+String(Math.floor(s%60)).padStart(2,"0");
+const off=document.getElementById("off"), offv=document.getElementById("offv");
+off.oninput=()=>{offset=+off.value;offv.textContent=(offset>0?"+":"")+offset};
+document.querySelectorAll(".spd").forEach(b=>b.onclick=()=>{
+  speed=+b.dataset.s;
+  document.querySelectorAll(".spd").forEach(x=>x.classList.toggle("on",x===b));
+  if(cur)cur.audio.playbackRate=speed;
+});
+let actx=null, latTimer=0;
+function showLat(){
+  const f=v=>(typeof v==="number"&&v>0)?Math.round(v*1000)+" ms":"不支援";
+  document.getElementById("lat").textContent=
+    "瀏覽器回報的輸出延遲：baseLatency="+f(actx.baseLatency)+", outputLatency="+f(actx.outputLatency);
+}
+function initLat(){
+  try{
+    if(!actx){actx=new (window.AudioContext||window.webkitAudioContext)();}
+    if(actx.state==="suspended")actx.resume();
+    showLat();
+    if(!latTimer)latTimer=setInterval(()=>{if(cur)showLat()},1000);
+  }catch(e){document.getElementById("lat").textContent="瀏覽器回報的輸出延遲：baseLatency=不支援, outputLatency=不支援";}
+}
+function clear(c){c.spans.forEach(s=>s.classList.remove("hl"))}
+function stop(c){
+  if(!c)return;
+  c.audio.pause(); c.audio.currentTime=0;
+  cancelAnimationFrame(c.raf); clear(c); c.btn.textContent="播放";
+  if(cur===c)cur=null;
+}
+function tick(c){
+  const t=c.audio.currentTime, o=offset/1000;
+  c.words.forEach((w,i)=>{
+    const on=(w.start+o)<=t && t<(w.end+o);
+    c.spans[i].classList.toggle("hl",on);
+  });
+  if(!c.audio.paused&&!c.audio.ended)c.raf=requestAnimationFrame(()=>tick(c));
+}
+fetch("clips.json").then(r=>r.json()).then(clips=>{
+  const list=document.getElementById("list"); list.textContent="";
+  clips.forEach(cl=>{
+    const card=document.createElement("div"); card.className="card";
+    const meta=document.createElement("div"); meta.className="meta";
+    meta.innerHTML=`<span class="cat">#${cl.n} ${CAT[cl.category]||cl.category}</span>原始時間 ${fmt(cl.sentence_start)}`;
+    const btn=document.createElement("button"); btn.textContent="播放";
+    const audio=new Audio("clip_"+String(cl.n).padStart(2,"0")+".wav"); audio.preload="auto";
+    const text=document.createElement("div"); text.className="text";
+    const spans=cl.words.map(w=>{
+      const s=document.createElement("span"); s.className="w"+(w.estimated?" est":""); s.textContent=w.text;
+      text.appendChild(s); text.appendChild(document.createTextNode(" ")); return s;
+    });
+    const c={audio,btn,spans,words:cl.words,raf:0};
+    btn.onclick=()=>{
+      if(cur===c){stop(c);return}
+      stop(cur); initLat();
+      cur=c; audio.currentTime=0; audio.playbackRate=speed;
+      audio.play(); btn.textContent="停止"; tick(c);
+    };
+    audio.onended=()=>stop(c);
+    card._c=c; card.id="clip"+cl.n;
+    card.append(meta,btn,text); list.appendChild(card);
+    window.__clips=window.__clips||{}; window.__clips[cl.n]=c;
+  });
+});
+</script>
+</body>
+</html>

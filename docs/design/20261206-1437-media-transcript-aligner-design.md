@@ -66,7 +66,7 @@
 
 | 階段 | 做法 | 進度 |
 |------|------|------|
-| downloading | yt-dlp 只下載音訊，格式 `bestaudio[ext=m4a]/bestaudio`、`noplaylist`，存成 `videos/<id>/audio.m4a`；取得標題 | 已下載位元組 / 總位元組 |
+| downloading | yt-dlp 只下載音訊，格式只用 `bestaudio[ext=m4a]`（無 m4a 即下載失敗；維持單一檔名與已驗證的 AAC 播放）、`noplaylist`，存成 `videos/<id>/audio.m4a`；取得標題 | 已下載位元組 / 總位元組 |
 | transcribing | faster-whisper（§2 設定）；音訊長度取 faster-whisper 解碼得到的 `info.duration` | 最後一個 segment 結束時間 / 音訊長度 |
 | segmenting | 標點還原（§3.1）→ 斷句與播放範圍（§3.2）→ 在同一個交易內寫入句子並把狀態設為 ready | 完成即 100% |
 

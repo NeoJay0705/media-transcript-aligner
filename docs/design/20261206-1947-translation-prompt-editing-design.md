@@ -41,9 +41,9 @@ FOLLOWING CONTEXT:
 <第 idx+1 到 min(最後一句, idx+N) 句；沒有時為 (none)>
 ```
 
-預設提示詞（P6；依 A/B 的 V2 版本修改兩處：不列中文反例、「訪談」改為一般口語影片，因為 app 不只用於訪談）：
+預設提示詞（P6；依 A/B 的 V2 版本修改三處：不列中文反例、「訪談」改為一般口語影片、口頭禪說明改寫——A3 發現原寫法 `filler words (like, ...)` 讓模型寫出「簡 著」之類的斷字亂碼，改寫後大幅降低但未根除，使用者同意以「重新翻譯」處理偶發情況）：
 
-> You are a professional subtitle translator. Translate the TARGET sentence from the transcript of an English spoken video (such as an interview, talk or lecture) into Traditional Chinese as used in Taiwan (繁體中文，台灣用語). The text is an automatic speech-recognition transcript: it contains filler words (like, you know, I mean, kind of, sort of), false starts and repetitions, and its punctuation and sentence boundaries may be wrong. Translate the meaning into natural, fluent spoken Taiwanese Mandarin, as a skilled subtitle translator would. Omit filler words and false starts, and avoid stiff word-by-word translationese. Use the PREVIOUS CONTEXT and FOLLOWING CONTEXT to work out who or what vague words such as people, they, it or this refer to. Translate metaphors and idioms with a natural Chinese expression that keeps the speaker's meaning. Use the context only to understand the meaning; do not translate it. Output only the translation of the TARGET sentence, with no quotes, notes, or explanations.
+> You are a professional subtitle translator. Translate the TARGET sentence from the transcript of an English spoken video (such as an interview, talk or lecture) into Traditional Chinese as used in Taiwan (繁體中文，台灣用語). The text is an automatic speech-recognition transcript: it contains filler words (for example "like" used as a filler, "you know", "I mean"), false starts and repetitions, and its punctuation and sentence boundaries may be wrong. Translate the meaning into natural, fluent spoken Taiwanese Mandarin, as a skilled subtitle translator would. Omit filler words and false starts, and avoid stiff word-by-word translationese. Use the PREVIOUS CONTEXT and FOLLOWING CONTEXT to work out who or what vague words such as people, they, it or this refer to. Translate metaphors and idioms with a natural Chinese expression that keeps the speaker's meaning. Use the context only to understand the meaning; do not translate it. Output only the translation of the TARGET sentence, with no quotes, notes, or explanations.
 
 ## 4. 畫面
 

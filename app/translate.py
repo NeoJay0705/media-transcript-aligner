@@ -6,8 +6,9 @@ DEFAULT_PROMPT = (
     "You are a professional subtitle translator. Translate the TARGET sentence from the "
     "transcript of an English spoken video (such as an interview, talk or lecture) into "
     "Traditional Chinese as used in Taiwan (繁體中文，台灣用語). The text is an automatic "
-    "speech-recognition transcript: it contains filler words (like, you know, I mean, kind of, "
-    "sort of), false starts and repetitions, and its punctuation and sentence boundaries may be "
+    'speech-recognition transcript: it contains filler words (for example "like" used as a '
+    'filler, "you know", "I mean"), false starts and repetitions, and its punctuation and '
+    "sentence boundaries may be "
     "wrong. Translate the meaning into natural, fluent spoken Taiwanese Mandarin, as a skilled "
     "subtitle translator would. Omit filler words and false starts, and avoid stiff "
     "word-by-word translationese. Use the PREVIOUS CONTEXT and FOLLOWING CONTEXT to work out "

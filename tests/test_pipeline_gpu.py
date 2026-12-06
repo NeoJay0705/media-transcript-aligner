@@ -6,7 +6,7 @@ import time
 import pytest
 
 from app import pipeline
-from app.sentences import check_invariants
+from app.sentences import COLLAPSED_SECONDS, check_invariants
 
 pytestmark = pytest.mark.gpu
 
@@ -50,6 +50,22 @@ def test_pipeline_real_video(tmp_path, monkeypatch):
 
     sentences = result.sentences
     check_invariants(sentences, result.duration)
+
+    # T-W4: per-sentence word timings
+    n_words = 0
+    for s in sentences:
+        assert len(s.words) > 0, f"sentence {s.idx} has no words"
+        assert "".join(w[0] for w in s.words).strip() == s.text, f"sentence {s.idx} text"
+        starts = [w[1] for w in s.words]
+        assert starts == sorted(starts), f"sentence {s.idx} word starts decrease"
+        assert all(w[1] <= w[2] for w in s.words), f"sentence {s.idx} word start > end"
+        n_words += len(s.words)
+    assert n_words == len(words)
+    collapsed_raw = sum(1 for w in words if w.end - w.start < COLLAPSED_SECONDS)
+    collapsed_after = sum(1 for s in sentences for w in s.words if w[2] - w[1] < COLLAPSED_SECONDS)
+    print(f"\ncollapsed words: raw={collapsed_raw} after_spread={collapsed_after} of {n_words}")
+    assert collapsed_after < collapsed_raw
+
     durations = [s.end - s.start for s in sentences]
     median = statistics.median(durations)
 

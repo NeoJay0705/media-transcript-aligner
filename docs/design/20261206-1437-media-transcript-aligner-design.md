@@ -96,6 +96,7 @@
 4. 播放範圍（R14）：
    - `clip_start = max(start − 0.5, 上一句 end)`；第一句為 `max(start − 0.5, 0)`
    - `clip_end = min(end + 0.2, 下一句 start)`；最後一句為 `min(end + 0.2, 音訊長度)`
+   - 防禦性夾限：`clip_start ≤ start`、`clip_end ≥ end`（只在字的時間互相重疊時才有作用；測試影片沒有重疊）
 5. 不變式：`0 ≤ clip_start < clip_end ≤ 音訊長度`，且各句 `start` 遞增。
 6. 長句不切（R18）。
 

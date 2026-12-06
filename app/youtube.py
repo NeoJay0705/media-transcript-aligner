@@ -1,6 +1,9 @@
-"""YouTube URL parsing (downloading lives elsewhere)."""
+"""YouTube URL parsing and audio download."""
 
 import re
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
@@ -52,3 +55,53 @@ def parse_video_id(url: str) -> str:
 
 def canonical_url(video_id: str) -> str:
     return f"https://www.youtube.com/watch?v={video_id}"
+
+
+class DownloadError(Exception):
+    """Download failed; the message is short and user-readable."""
+
+
+@dataclass(frozen=True)
+class DownloadResult:
+    title: str
+    path: Path
+
+
+def download_audio(
+    video_id: str, dest_dir: Path, on_progress: Callable[[float], None]
+) -> DownloadResult:
+    """Download the m4a audio of a video to dest_dir/audio.m4a (design §3)."""
+    if not is_valid_video_id(video_id):
+        raise DownloadError(f"無效的影片 ID：{video_id!r}")
+    import yt_dlp
+
+    dest_dir = Path(dest_dir)
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    path = dest_dir / "audio.m4a"
+
+    def hook(d: dict) -> None:
+        if d.get("status") != "downloading":
+            return
+        total = d.get("total_bytes") or d.get("total_bytes_estimate")
+        done = d.get("downloaded_bytes")
+        if total and done is not None:
+            on_progress(max(0.0, min(100.0, done / total * 100)))
+
+    opts = {
+        "format": "bestaudio[ext=m4a]",
+        "noplaylist": True,
+        "outtmpl": str(path).replace("%", "%%"),
+        "quiet": True,
+        "no_warnings": True,
+        "noprogress": True,
+        "progress_hooks": [hook],
+    }
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(canonical_url(video_id), download=True)
+    except yt_dlp.utils.YoutubeDLError as e:
+        msg = re.sub(r"\x1b\[[0-9;]*m", "", str(e)).strip().splitlines()
+        raise DownloadError(f"下載失敗：{msg[-1] if msg else type(e).__name__}") from e
+    if not path.is_file():
+        raise DownloadError("下載失敗：找不到音訊檔")
+    return DownloadResult(title=str((info or {}).get("title") or video_id), path=path)

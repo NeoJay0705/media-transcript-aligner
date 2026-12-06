@@ -1,0 +1,276 @@
+"""T-T1: settings + translation endpoint with a fake upstream (no network, no real API key)."""
+
+import json
+import time
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from app import config, db, storage
+from app.main import create_app
+
+VID = "vid00000001"
+KEY = "test-key-123"
+SENTENCES = [f"Sentence number {i}." for i in range(6)]
+
+
+class FakeUpstream:
+    def __init__(self) -> None:
+        self.requests: list[httpx.Request] = []
+        self.status = 200
+        self.body: object = None
+        self.content = "你好"
+        self.exc: Exception | None = None
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        if self.exc is not None:
+            raise self.exc
+        if self.body is not None:
+            if isinstance(self.body, str):
+                return httpx.Response(self.status, text=self.body)
+            return httpx.Response(self.status, json=self.body)
+        return httpx.Response(
+            self.status,
+            json={"choices": [{"message": {"role": "assistant", "content": self.content}}]},
+        )
+
+    @property
+    def last_json(self) -> dict:
+        return json.loads(self.requests[-1].content)
+
+
+def seed(data_dir, video_id, status, n=6, audio=True):
+    conn = db.connect(data_dir)
+    try:
+        db.init_schema(conn)
+        conn.execute(
+            "INSERT INTO videos(id, url, title, duration, status, progress, queued_at) "
+            "VALUES (?, ?, 'T', 10.0, ?, 100, ?)",
+            (video_id, f"https://www.youtube.com/watch?v={video_id}", status, time.time()),
+        )
+        for i in range(n):
+            conn.execute(
+                "INSERT INTO sentences VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (video_id, i, i + 1.0, i + 1.5, i + 0.5, i + 1.7, SENTENCES[i]),
+            )
+    finally:
+        conn.close()
+    d = storage.video_dir(data_dir, video_id)
+    d.mkdir(parents=True, exist_ok=True)
+    if audio:
+        (d / "audio.m4a").write_bytes(b"a" * 100)
+
+
+@pytest.fixture
+def data_dir(tmp_path):
+    return tmp_path / "data"
+
+
+@pytest.fixture
+def upstream():
+    return FakeUpstream()
+
+
+@pytest.fixture
+def client(data_dir, upstream):
+    seed(data_dir, VID, "ready")
+    seed(data_dir, "vid00000002", "failed", audio=False)
+    app = create_app(
+        data_dir,
+        lambda *a, **k: None,
+        llm_transport=httpx.MockTransport(upstream),
+        gemini_base_url="http://fake.invalid/v1beta/openai",
+    )
+    with TestClient(app) as c:
+        yield c
+
+
+@pytest.fixture
+def keyed(client):
+    assert client.put("/api/settings", json={"api_key": KEY, "model": "m1"}).status_code == 200
+    return client
+
+
+def tr(client, idx, video_id=VID, **body):
+    return client.post(f"/api/videos/{video_id}/sentences/{idx}/translate", json=body)
+
+
+def translations(client):
+    sents = client.get(f"/api/videos/{VID}").json()["sentences"]
+    return {s["idx"]: s["translation"] for s in sents}
+
+
+# -- prompt ------------------------------------------------------------------
+
+
+def user_msg(upstream) -> str:
+    msgs = upstream.last_json["messages"]
+    assert [m["role"] for m in msgs] == ["system", "user"]
+    return msgs[1]["content"]
+
+
+def test_prompt_context_window(keyed, upstream):
+    assert tr(keyed, 4, context_n=2).status_code == 200
+    assert (
+        user_msg(upstream) == f"CONTEXT:\n{SENTENCES[2]}\n{SENTENCES[3]}\n\nTARGET:\n{SENTENCES[4]}"
+    )
+    assert SENTENCES[1] not in user_msg(upstream)
+    assert "Traditional Chinese" in upstream.last_json["messages"][0]["content"]
+
+
+def test_prompt_clamped_at_start_and_none(keyed, upstream):
+    assert tr(keyed, 1, context_n=3).status_code == 200
+    assert user_msg(upstream) == f"CONTEXT:\n{SENTENCES[0]}\n\nTARGET:\n{SENTENCES[1]}"
+    assert tr(keyed, 0).status_code == 200
+    assert user_msg(upstream) == f"CONTEXT:\n(none)\n\nTARGET:\n{SENTENCES[0]}"
+
+
+def test_default_context_is_3_and_zero_allowed(keyed, upstream):
+    assert keyed.post(f"/api/videos/{VID}/sentences/5/translate").status_code == 200
+    assert user_msg(upstream).startswith(
+        f"CONTEXT:\n{SENTENCES[2]}\n{SENTENCES[3]}\n{SENTENCES[4]}\n\nTARGET:"
+    )
+    assert tr(keyed, 5, context_n=0).status_code == 200
+    assert user_msg(upstream) == f"CONTEXT:\n(none)\n\nTARGET:\n{SENTENCES[5]}"
+
+
+def test_request_shape(keyed, upstream):
+    assert tr(keyed, 2).status_code == 200
+    req = upstream.requests[-1]
+    assert req.method == "POST"
+    assert str(req.url) == "http://fake.invalid/v1beta/openai/chat/completions"
+    assert req.headers["Authorization"] == f"Bearer {KEY}"
+    assert upstream.last_json["model"] == "m1"
+
+
+# -- success -------------------------------------------------------------------
+
+
+def test_success_stores_and_overwrites(keyed, upstream):
+    upstream.content = "  第一版  \n"
+    r = tr(keyed, 2)
+    assert r.status_code == 200
+    assert r.json() == {"idx": 2, "translation": "第一版"}
+    assert translations(keyed) == {0: None, 1: None, 2: "第一版", 3: None, 4: None, 5: None}
+    upstream.content = "第二版"
+    assert tr(keyed, 2).json()["translation"] == "第二版"
+    assert translations(keyed)[2] == "第二版"
+
+
+# -- errors --------------------------------------------------------------------
+
+ERRORS = [
+    pytest.param(dict(status=429, body="rate"), 429, "quota_exceeded", id="429"),
+    pytest.param(
+        dict(status=400, body='{"error":{"details":[{"reason":"API_KEY_INVALID"}]}}'),
+        400,
+        "invalid_api_key",
+        id="400-key-invalid",
+    ),
+    pytest.param(dict(status=401, body="no"), 400, "invalid_api_key", id="401"),
+    pytest.param(dict(status=403, body="no"), 400, "invalid_api_key", id="403"),
+    pytest.param(dict(status=400, body="bad request"), 502, "llm_error", id="400-other"),
+    pytest.param(dict(status=500, body="boom"), 502, "llm_error", id="500"),
+    pytest.param(dict(exc=httpx.ReadTimeout("slow")), 502, "llm_error", id="timeout"),
+    pytest.param(dict(exc=httpx.ConnectError("down")), 502, "llm_error", id="network"),
+    pytest.param(dict(content=""), 502, "llm_error", id="empty"),
+    pytest.param(dict(content="   \n"), 502, "llm_error", id="blank"),
+    pytest.param(dict(body="not json"), 502, "llm_error", id="malformed"),
+    pytest.param(dict(body={"choices": []}), 502, "llm_error", id="no-choices"),
+]
+
+
+@pytest.mark.parametrize(("setup", "status", "code"), ERRORS)
+def test_upstream_errors_store_nothing(keyed, upstream, setup, status, code):
+    # a previously stored translation must survive the failure
+    upstream.content = "舊譯文"
+    assert tr(keyed, 3).status_code == 200
+    for k, v in setup.items():
+        setattr(upstream, k, v)
+    r = tr(keyed, 3)
+    assert (r.status_code, r.json()["error"]) == (status, code)
+    assert KEY not in r.text
+    r2 = tr(keyed, 1)  # a sentence with no prior translation
+    assert r2.status_code == status
+    assert translations(keyed) == {0: None, 1: None, 2: None, 3: "舊譯文", 4: None, 5: None}
+
+
+def test_error_messages(keyed, upstream):
+    upstream.status = 429
+    assert tr(keyed, 0).json()["message"] == "已達額度上限，稍後再試"
+    upstream.status = 401
+    assert tr(keyed, 0).json()["message"] == "API key 無效"
+    upstream.status = 500
+    assert tr(keyed, 0).json()["message"] == "翻譯失敗，請重試"
+
+
+def test_no_key(client, upstream):
+    r = tr(client, 0)
+    assert r.status_code == 400
+    assert r.json() == {"error": "no_api_key", "message": "請先到設定頁填入 API key"}
+    assert upstream.requests == []
+
+
+# -- settings --------------------------------------------------------------------
+
+
+def test_settings_flow(client, data_dir):
+    r = client.get("/api/settings")
+    assert r.json() == {"model": "gemini-3.8-flash", "api_key_set": False}
+    assert config.DEFAULT_MODEL == "gemini-3.8-flash"
+    assert not (data_dir / "settings.json").exists()
+
+    r = client.put("/api/settings", json={"api_key": KEY, "model": "m1"})
+    assert r.status_code == 200
+    assert r.json() == {"model": "m1", "api_key_set": True}
+    assert KEY not in r.text
+    r = client.get("/api/settings")
+    assert r.json() == {"model": "m1", "api_key_set": True}
+    assert KEY not in r.text
+    assert (data_dir / "settings.json").is_file()
+    assert (data_dir / "settings.json").stat().st_mode & 0o777 == 0o600
+
+    # empty / absent fields leave values unchanged
+    assert client.put("/api/settings", json={"api_key": ""}).json()["api_key_set"] is True
+    assert client.put("/api/settings", json={"model": "  "}).json()["model"] == "m1"
+    assert client.put("/api/settings", json={}).json() == {"model": "m1", "api_key_set": True}
+    assert client.put("/api/settings", json={"model": " m2 "}).json()["model"] == "m2"
+    saved = json.loads((data_dir / "settings.json").read_text())
+    assert saved == {"api_key": KEY, "model": "m2"}
+    assert [p.name for p in data_dir.iterdir() if p.name.endswith(".tmp")] == []
+
+
+# -- validation ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("n", [11, -1, "x"])
+def test_bad_context_n(keyed, upstream, n):
+    r = tr(keyed, 2, context_n=n)
+    assert (r.status_code, r.json()["error"]) == (400, "invalid_request")
+    assert upstream.requests == []
+
+
+def test_bad_idx_type(keyed):
+    r = keyed.post(f"/api/videos/{VID}/sentences/abc/translate", json={})
+    assert (r.status_code, r.json()["error"]) == (400, "invalid_request")
+
+
+def test_invalid_unknown_not_ready_out_of_range(keyed, upstream):
+    r = tr(keyed, 0, video_id="bad")
+    assert (r.status_code, r.json()["error"]) == (400, "invalid_id")
+    r = tr(keyed, 0, video_id="nope0000000")
+    assert (r.status_code, r.json()["error"]) == (404, "not_found")
+    r = tr(keyed, 0, video_id="vid00000002")
+    assert (r.status_code, r.json()) == (409, {"error": "not_ready", "message": "影片尚未處理完成"})
+    for idx in (6, -1, 99):
+        r = tr(keyed, idx)
+        assert (r.status_code, r.json()["error"]) == (404, "not_found")
+    assert upstream.requests == []
+
+
+def test_existing_routes_still_work(keyed):
+    assert keyed.get(f"/api/videos/{VID}").status_code == 200
+    assert keyed.delete(f"/api/videos/{VID}").status_code == 204
+    assert keyed.get(f"/api/videos/{VID}").status_code == 404

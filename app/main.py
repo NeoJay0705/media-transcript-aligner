@@ -10,13 +10,14 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+import httpx
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
-from app import config, db, storage
+from app import config, db, settings, storage, translate
 from app.worker import Worker
 from app.youtube import canonical_url, is_valid_video_id, parse_video_id
 
@@ -35,6 +36,15 @@ class ApiError(Exception):
 
 class UrlBody(BaseModel):
     url: str
+
+
+class SettingsBody(BaseModel):
+    api_key: str | None = None
+    model: str | None = None
+
+
+class TranslateBody(BaseModel):
+    context_n: int = Field(default=3, ge=0, le=10)
 
 
 def _check_id(video_id: str) -> str:
@@ -70,8 +80,15 @@ def _recover(data_dir: Path, conn: sqlite3.Connection) -> None:
             )
 
 
-def create_app(data_dir: Path | None = None, pipeline_fn: Callable | None = None) -> FastAPI:
+def create_app(
+    data_dir: Path | None = None,
+    pipeline_fn: Callable | None = None,
+    llm_transport: httpx.BaseTransport | None = None,
+    gemini_base_url: str | None = None,
+) -> FastAPI:
     data = Path(data_dir) if data_dir is not None else config.DATA_DIR
+    base_url = gemini_base_url or config.GEMINI_BASE_URL
+    settings_lock = threading.Lock()
     mutation_lock = threading.Lock()  # serialises POST/DELETE so row and dir changes stay paired
 
     @asynccontextmanager
@@ -209,6 +226,73 @@ def create_app(data_dir: Path | None = None, pipeline_fn: Callable | None = None
         rest = opened + [r for r in rest if r["last_opened_at"] is None]
         videos = [video_json(r) for r in active + rest]
         return {"videos": videos, "total_size_bytes": sum(v["size_bytes"] for v in videos)}
+
+    def settings_json(s: settings.Settings) -> dict:
+        return {"model": s.model, "api_key_set": s.api_key is not None}
+
+    @app.get("/api/settings")
+    def get_settings() -> dict:
+        return settings_json(settings.load(data))
+
+    @app.put("/api/settings")
+    def put_settings(body: SettingsBody) -> dict:
+        with settings_lock:
+            return settings_json(settings.save(data, api_key=body.api_key, model=body.model))
+
+    # must be registered before the greedy /api/videos/{video_id:path} routes
+    @app.post("/api/videos/{video_id}/sentences/{idx}/translate")
+    def translate_sentence(video_id: str, idx: int, body: TranslateBody | None = None) -> dict:
+        context_n = body.context_n if body is not None else 3
+        _check_id(video_id)
+        conn = open_db()
+        try:
+            row = get_row(conn, video_id)
+            if row["status"] != db.STATUS_READY:
+                raise ApiError(409, "not_ready", "影片尚未處理完成")
+            target = conn.execute(
+                "SELECT text FROM sentences WHERE video_id=? AND idx=?", (video_id, idx)
+            ).fetchone()
+            if target is None:
+                raise ApiError(404, "not_found", "找不到這個句子")
+            cfg = settings.load(data)
+            if cfg.api_key is None:
+                raise ApiError(400, "no_api_key", "請先到設定頁填入 API key")
+            context = [
+                r["text"]
+                for r in conn.execute(
+                    "SELECT text FROM sentences WHERE video_id=? AND idx>=? AND idx<? ORDER BY idx",
+                    (video_id, max(0, idx - context_n), idx),
+                )
+            ]
+        finally:
+            conn.close()
+        try:
+            text = translate.translate(
+                cfg.api_key,
+                cfg.model,
+                translate.build_messages(context, target["text"]),
+                base_url,
+                transport=llm_transport,
+            )
+        except translate.QuotaExceeded:
+            raise ApiError(429, "quota_exceeded", "已達額度上限，稍後再試") from None
+        except translate.InvalidApiKey:
+            raise ApiError(400, "invalid_api_key", "API key 無效") from None
+        except translate.LlmError:
+            raise ApiError(502, "llm_error", "翻譯失敗，請重試") from None
+        conn = open_db()
+        try:
+            try:
+                conn.execute(
+                    "INSERT INTO translations(video_id, idx, text) VALUES (?, ?, ?) "
+                    "ON CONFLICT(video_id, idx) DO UPDATE SET text=excluded.text",
+                    (video_id, idx, text),
+                )
+            except sqlite3.IntegrityError:  # video deleted while the request was in flight
+                raise ApiError(404, "not_found", "找不到這部影片") from None
+        finally:
+            conn.close()
+        return {"idx": idx, "translation": text}
 
     @app.get("/api/videos/{video_id:path}")
     def get_video(video_id: str) -> dict:

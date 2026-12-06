@@ -182,7 +182,10 @@ def test_context_n_from_input(player, upstream, seeded):
         player.click(f"{row(3)} .tr-btn")
     assert json.loads(info.value.post_data) == {"context_n": 1}
     wait_button(player, 3, "重新翻譯")
-    assert upstream.user_message() == (f"CONTEXT:\n{seeded[2].text}\n\nTARGET:\n{seeded[3].text}")
+    assert upstream.user_message() == (
+        f"PREVIOUS CONTEXT:\n{seeded[2].text}\n\nTARGET:\n{seeded[3].text}"
+        f"\n\nFOLLOWING CONTEXT:\n{seeded[4].text}"
+    )
     assert seeded[1].text not in upstream.user_message()
     # remembered in localStorage across a reload
     player.reload()
@@ -226,8 +229,12 @@ def test_context_n_clamped_shown_sent_and_persisted(player, upstream):
 def test_default_context_is_three(player, upstream, seeded):
     player.click(f"{row(4)} .tr-btn")
     wait_button(player, 4, "重新翻譯")
-    context = upstream.user_message().split("\n\nTARGET:")[0]
-    assert context == "CONTEXT:\n" + "\n".join(seeded[i].text for i in (1, 2, 3))
+    previous = "\n".join(seeded[i].text for i in (1, 2, 3))
+    following = "\n".join(s.text for s in seeded[5:8])
+    assert upstream.user_message() == (
+        f"PREVIOUS CONTEXT:\n{previous}\n\nTARGET:\n{seeded[4].text}"
+        f"\n\nFOLLOWING CONTEXT:\n{following}"
+    )
 
 
 # 4. 429 -> message in the row, existing translation kept, button still usable

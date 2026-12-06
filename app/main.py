@@ -41,6 +41,7 @@ class UrlBody(BaseModel):
 class SettingsBody(BaseModel):
     api_key: str | None = None
     model: str | None = None
+    translation_prompt: str | None = None
 
 
 class TranslateBody(BaseModel):
@@ -228,7 +229,12 @@ def create_app(
         return {"videos": videos, "total_size_bytes": sum(v["size_bytes"] for v in videos)}
 
     def settings_json(s: settings.Settings) -> dict:
-        return {"model": s.model, "api_key_set": s.api_key is not None}
+        return {
+            "model": s.model,
+            "api_key_set": s.api_key is not None,
+            "translation_prompt": s.translation_prompt or translate.DEFAULT_PROMPT,
+            "default_translation_prompt": translate.DEFAULT_PROMPT,
+        }
 
     @app.get("/api/settings")
     def get_settings() -> dict:
@@ -237,7 +243,14 @@ def create_app(
     @app.put("/api/settings")
     def put_settings(body: SettingsBody) -> dict:
         with settings_lock:
-            return settings_json(settings.save(data, api_key=body.api_key, model=body.model))
+            return settings_json(
+                settings.save(
+                    data,
+                    api_key=body.api_key,
+                    model=body.model,
+                    translation_prompt=body.translation_prompt,
+                )
+            )
 
     # must be registered before the greedy /api/videos/{video_id:path} routes
     @app.post("/api/videos/{video_id}/sentences/{idx}/translate")
@@ -257,11 +270,18 @@ def create_app(
             cfg = settings.load(data)
             if cfg.api_key is None:
                 raise ApiError(400, "no_api_key", "請先到設定頁填入 API key")
-            context = [
+            previous = [
                 r["text"]
                 for r in conn.execute(
                     "SELECT text FROM sentences WHERE video_id=? AND idx>=? AND idx<? ORDER BY idx",
                     (video_id, max(0, idx - context_n), idx),
+                )
+            ]
+            following = [
+                r["text"]
+                for r in conn.execute(
+                    "SELECT text FROM sentences WHERE video_id=? AND idx>? AND idx<=? ORDER BY idx",
+                    (video_id, idx, idx + context_n),
                 )
             ]
         finally:
@@ -270,7 +290,12 @@ def create_app(
             text = translate.translate(
                 cfg.api_key,
                 cfg.model,
-                translate.build_messages(context, target["text"]),
+                translate.build_messages(
+                    cfg.translation_prompt or translate.DEFAULT_PROMPT,
+                    previous,
+                    target["text"],
+                    following,
+                ),
                 base_url,
                 transport=llm_transport,
             )

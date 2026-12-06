@@ -2,10 +2,18 @@
 
 import httpx
 
-SYSTEM_PROMPT = (
-    "You are a professional English-to-Chinese translator. Translate the TARGET sentence into "
-    "Traditional Chinese as used in Taiwan (繁體中文，台灣用語). Use the CONTEXT sentences only "
-    "to understand the meaning; do not translate them. Output only the translation of the "
+DEFAULT_PROMPT = (
+    "You are a professional subtitle translator. Translate the TARGET sentence from the "
+    "transcript of an English spoken video (such as an interview, talk or lecture) into "
+    "Traditional Chinese as used in Taiwan (繁體中文，台灣用語). The text is an automatic "
+    "speech-recognition transcript: it contains filler words (like, you know, I mean, kind of, "
+    "sort of), false starts and repetitions, and its punctuation and sentence boundaries may be "
+    "wrong. Translate the meaning into natural, fluent spoken Taiwanese Mandarin, as a skilled "
+    "subtitle translator would. Omit filler words and false starts, and avoid stiff "
+    "word-by-word translationese. Use the PREVIOUS CONTEXT and FOLLOWING CONTEXT to work out "
+    "who or what vague words such as people, they, it or this refer to. Translate metaphors and "
+    "idioms with a natural Chinese expression that keeps the speaker's meaning. Use the context "
+    "only to understand the meaning; do not translate it. Output only the translation of the "
     "TARGET sentence, with no quotes, notes, or explanations."
 )
 
@@ -26,11 +34,15 @@ class InvalidApiKey(LlmError):
     """Key rejected by upstream."""
 
 
-def build_messages(context: list[str], target: str) -> list[dict]:
-    ctx = "\n".join(context) if context else "(none)"
+def build_messages(
+    system_prompt: str, previous: list[str], target: str, following: list[str]
+) -> list[dict]:
+    prev = "\n".join(previous) if previous else "(none)"
+    foll = "\n".join(following) if following else "(none)"
+    user = f"PREVIOUS CONTEXT:\n{prev}\n\nTARGET:\n{target}\n\nFOLLOWING CONTEXT:\n{foll}"
     return [
-        {"role": "system", "content": SYSTEM_PROMPT},
-        {"role": "user", "content": f"CONTEXT:\n{ctx}\n\nTARGET:\n{target}"},
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": user},
     ]
 
 

@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 from app import config, db, storage
 from app.main import create_app
+from app.translate import DEFAULT_PROMPT
 
 VID = "vid00000001"
 KEY = "test-key-123"
@@ -111,29 +112,100 @@ def user_msg(upstream) -> str:
     return msgs[1]["content"]
 
 
+def fmt(previous: list[str], target: str, following: list[str]) -> str:
+    prev = "\n".join(previous) or "(none)"
+    foll = "\n".join(following) or "(none)"
+    return f"PREVIOUS CONTEXT:\n{prev}\n\nTARGET:\n{target}\n\nFOLLOWING CONTEXT:\n{foll}"
+
+
 def test_prompt_context_window(keyed, upstream):
-    assert tr(keyed, 4, context_n=2).status_code == 200
-    assert (
-        user_msg(upstream) == f"CONTEXT:\n{SENTENCES[2]}\n{SENTENCES[3]}\n\nTARGET:\n{SENTENCES[4]}"
-    )
-    assert SENTENCES[1] not in user_msg(upstream)
-    assert "Traditional Chinese" in upstream.last_json["messages"][0]["content"]
+    # middle sentence, N=2: exactly 2 before and 2 after, nothing else
+    assert tr(keyed, 2, context_n=2).status_code == 200
+    assert user_msg(upstream) == fmt(SENTENCES[0:2], SENTENCES[2], SENTENCES[3:5])
+    assert SENTENCES[5] not in user_msg(upstream)
+    assert tr(keyed, 3, context_n=2).status_code == 200
+    assert user_msg(upstream) == fmt(SENTENCES[1:3], SENTENCES[3], SENTENCES[4:6])
+    assert SENTENCES[0] not in user_msg(upstream)
 
 
-def test_prompt_clamped_at_start_and_none(keyed, upstream):
+def test_prompt_previous_clamped_at_start(keyed, upstream):
     assert tr(keyed, 1, context_n=3).status_code == 200
-    assert user_msg(upstream) == f"CONTEXT:\n{SENTENCES[0]}\n\nTARGET:\n{SENTENCES[1]}"
+    assert user_msg(upstream) == fmt(SENTENCES[0:1], SENTENCES[1], SENTENCES[2:5])
     assert tr(keyed, 0).status_code == 200
-    assert user_msg(upstream) == f"CONTEXT:\n(none)\n\nTARGET:\n{SENTENCES[0]}"
+    assert user_msg(upstream) == fmt([], SENTENCES[0], SENTENCES[1:4])
+    assert user_msg(upstream).startswith("PREVIOUS CONTEXT:\n(none)\n\nTARGET:\n")
+
+
+def test_prompt_following_clamped_at_end(keyed, upstream):
+    assert tr(keyed, 4, context_n=3).status_code == 200
+    assert user_msg(upstream) == fmt(SENTENCES[1:4], SENTENCES[4], SENTENCES[5:6])
+    assert tr(keyed, 5, context_n=3).status_code == 200
+    assert user_msg(upstream) == fmt(SENTENCES[2:5], SENTENCES[5], [])
+    assert user_msg(upstream).endswith("\n\nFOLLOWING CONTEXT:\n(none)")
 
 
 def test_default_context_is_3_and_zero_allowed(keyed, upstream):
-    assert keyed.post(f"/api/videos/{VID}/sentences/5/translate").status_code == 200
-    assert user_msg(upstream).startswith(
-        f"CONTEXT:\n{SENTENCES[2]}\n{SENTENCES[3]}\n{SENTENCES[4]}\n\nTARGET:"
+    assert keyed.post(f"/api/videos/{VID}/sentences/1/translate").status_code == 200
+    assert user_msg(upstream) == fmt(SENTENCES[0:1], SENTENCES[1], SENTENCES[2:5])
+    assert keyed.post(f"/api/videos/{VID}/sentences/2/translate").status_code == 200
+    assert user_msg(upstream) == fmt(SENTENCES[0:2], SENTENCES[2], SENTENCES[3:6])
+    # N=0: both contexts are (none)
+    assert tr(keyed, 3, context_n=0).status_code == 200
+    assert user_msg(upstream) == (
+        f"PREVIOUS CONTEXT:\n(none)\n\nTARGET:\n{SENTENCES[3]}\n\nFOLLOWING CONTEXT:\n(none)"
     )
-    assert tr(keyed, 5, context_n=0).status_code == 200
-    assert user_msg(upstream) == f"CONTEXT:\n(none)\n\nTARGET:\n{SENTENCES[5]}"
+
+
+def test_default_system_prompt(keyed, upstream):
+    assert tr(keyed, 2).status_code == 200
+    assert upstream.last_json["messages"][0] == {"role": "system", "content": DEFAULT_PROMPT}
+
+
+def test_custom_prompt_used_and_reported(keyed, upstream):
+    r = keyed.put("/api/settings", json={"translation_prompt": "custom X"})
+    assert r.status_code == 200
+    got = keyed.get("/api/settings").json()
+    assert got["translation_prompt"] == "custom X"
+    assert got["default_translation_prompt"] == DEFAULT_PROMPT
+    assert tr(keyed, 2).status_code == 200
+    assert upstream.last_json["messages"][0] == {"role": "system", "content": "custom X"}
+
+
+@pytest.mark.parametrize("restore", ["", "   ", DEFAULT_PROMPT, f"  {DEFAULT_PROMPT}\n"])
+def test_prompt_restore_default(keyed, upstream, data_dir, restore):
+    keyed.put("/api/settings", json={"translation_prompt": "custom X"})
+    saved = json.loads((data_dir / "settings.json").read_text())
+    assert saved["translation_prompt"] == "custom X"
+    assert keyed.put("/api/settings", json={"translation_prompt": restore}).status_code == 200
+    got = keyed.get("/api/settings").json()
+    assert got["translation_prompt"] == DEFAULT_PROMPT
+    assert got["default_translation_prompt"] == DEFAULT_PROMPT
+    saved = json.loads((data_dir / "settings.json").read_text())
+    assert saved["translation_prompt"] is None
+    assert tr(keyed, 2).status_code == 200
+    assert upstream.last_json["messages"][0]["content"] == DEFAULT_PROMPT
+
+
+def test_key_model_update_keeps_custom_prompt(keyed, data_dir):
+    keyed.put("/api/settings", json={"translation_prompt": "  custom X \n"})
+    assert keyed.put("/api/settings", json={"api_key": "k2", "model": "m9"}).status_code == 200
+    got = keyed.get("/api/settings").json()
+    assert (got["model"], got["translation_prompt"]) == ("m9", "custom X")
+    saved = json.loads((data_dir / "settings.json").read_text())
+    assert saved == {"api_key": "k2", "model": "m9", "translation_prompt": "custom X"}
+
+
+def test_settings_never_return_key(keyed):
+    keyed.put("/api/settings", json={"translation_prompt": "custom X"})
+    for r in (keyed.get("/api/settings"), keyed.put("/api/settings", json={})):
+        assert KEY not in r.text
+        assert "api_key" not in r.json()
+        assert set(r.json()) == {
+            "model",
+            "api_key_set",
+            "translation_prompt",
+            "default_translation_prompt",
+        }
 
 
 def test_request_shape(keyed, upstream):
@@ -237,18 +309,27 @@ def test_no_key(client, upstream):
 # -- settings --------------------------------------------------------------------
 
 
+def settings_view(model: str, key_set: bool) -> dict:
+    return {
+        "model": model,
+        "api_key_set": key_set,
+        "translation_prompt": DEFAULT_PROMPT,
+        "default_translation_prompt": DEFAULT_PROMPT,
+    }
+
+
 def test_settings_flow(client, data_dir):
     r = client.get("/api/settings")
-    assert r.json() == {"model": "gemini-3.5-flash-lite", "api_key_set": False}
+    assert r.json() == settings_view("gemini-3.5-flash-lite", False)
     assert config.DEFAULT_MODEL == "gemini-3.5-flash-lite"
     assert not (data_dir / "settings.json").exists()
 
     r = client.put("/api/settings", json={"api_key": KEY, "model": "m1"})
     assert r.status_code == 200
-    assert r.json() == {"model": "m1", "api_key_set": True}
+    assert r.json() == settings_view("m1", True)
     assert KEY not in r.text
     r = client.get("/api/settings")
-    assert r.json() == {"model": "m1", "api_key_set": True}
+    assert r.json() == settings_view("m1", True)
     assert KEY not in r.text
     assert (data_dir / "settings.json").is_file()
     assert (data_dir / "settings.json").stat().st_mode & 0o777 == 0o600
@@ -256,10 +337,10 @@ def test_settings_flow(client, data_dir):
     # empty / absent fields leave values unchanged
     assert client.put("/api/settings", json={"api_key": ""}).json()["api_key_set"] is True
     assert client.put("/api/settings", json={"model": "  "}).json()["model"] == "m1"
-    assert client.put("/api/settings", json={}).json() == {"model": "m1", "api_key_set": True}
+    assert client.put("/api/settings", json={}).json() == settings_view("m1", True)
     assert client.put("/api/settings", json={"model": " m2 "}).json()["model"] == "m2"
     saved = json.loads((data_dir / "settings.json").read_text())
-    assert saved == {"api_key": KEY, "model": "m2"}
+    assert saved == {"api_key": KEY, "model": "m2", "translation_prompt": None}
     assert [p.name for p in data_dir.iterdir() if p.name.endswith(".tmp")] == []
 
 

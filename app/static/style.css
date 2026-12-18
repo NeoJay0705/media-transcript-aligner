@@ -13,10 +13,18 @@ body {
   background: #f6f7f9;
   font: 16px/1.5 system-ui, "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
 }
-.topbar { padding: 12px 20px; background: var(--bar-bg); border-bottom: 1px solid var(--line); }
+.topbar {
+  padding: max(12px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) 12px max(20px, env(safe-area-inset-left));
+  background: var(--bar-bg);
+  border-bottom: 1px solid var(--line);
+}
 .topbar { display: flex; justify-content: space-between; align-items: baseline; }
 .topbar h1 { margin: 0; font-size: 18px; }
-.page { max-width: 1000px; margin: 0 auto; padding: 16px 20px; }
+.page {
+  max-width: 1000px;
+  margin: 0 auto;
+  padding: 16px max(20px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
+}
 a { color: var(--accent); }
 button {
   font: inherit;
@@ -46,7 +54,7 @@ button:disabled { opacity: 0.5; cursor: default; }
   position: sticky;
   top: 0;
   z-index: 10;
-  padding: 8px 20px;
+  padding: max(8px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) 8px max(20px, env(safe-area-inset-left));
   background: var(--bar-bg);
   border-bottom: 1px solid var(--line);
 }
@@ -59,7 +67,11 @@ button:disabled { opacity: 0.5; cursor: default; }
 .modes { display: flex; gap: 16px; }
 .context input { width: 4em; font: inherit; padding: 2px 6px; border: 1px solid var(--line); border-radius: 4px; }
 .modes label { cursor: pointer; }
-.sentences { max-width: 1000px; margin: 0 auto; padding: 8px 20px 40px; }
+.sentences {
+  max-width: 1000px;
+  margin: 0 auto;
+  padding: 8px max(20px, env(safe-area-inset-right)) max(40px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
+}
 .row {
   display: flex;
   gap: 16px;
@@ -92,3 +104,21 @@ button:disabled { opacity: 0.5; cursor: default; }
 .save-status.error { color: #b42318; }
 .settings-head { display: flex; gap: 16px; align-items: baseline; }
 .settings-head h2 { margin: 0; font-size: 18px; }
+
+@media (max-width: 600px) {
+  .topbar, .player-bar {
+    padding-right: max(12px, env(safe-area-inset-right));
+    padding-left: max(12px, env(safe-area-inset-left));
+  }
+  .page, .sentences {
+    padding-right: max(12px, env(safe-area-inset-right));
+    padding-left: max(12px, env(safe-area-inset-left));
+  }
+  button { min-height: 40px; }
+  .url-form input { min-width: 0; }
+  .url-form button { white-space: nowrap; }
+  .history th:nth-child(4), .history th:nth-child(5), .history td.size, .history td.opened { display: none; }
+  .controls { flex-wrap: wrap; }
+  .settings-form { grid-template-columns: 1fr; }
+  .settings-actions { grid-column: 1; }
+}

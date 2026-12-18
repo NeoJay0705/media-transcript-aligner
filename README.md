@@ -53,7 +53,8 @@ Only one server may use a data directory at a time (it is protected by `data/.lo
 
 ## Remote use
 
-The server is not reachable from other machines by design. Forward the port instead.
+The server is not directly reachable from other machines by design (it binds to `127.0.0.1` only).
+Forward or proxy the port instead.
 
 - **SSH**: on your own machine run
 
@@ -64,6 +65,27 @@ The server is not reachable from other machines by design. Forward the port inst
   and open <http://localhost:8000> in your local browser (use the same port numbers if you set
   `MTA_PORT`).
 - **VS Code Remote**: forward port 8000 in the *Ports* panel and open the forwarded address.
+- **Tailscale (e.g. iPhone)**: enable HTTPS certificates for your tailnet (Tailscale admin
+  console > DNS > HTTPS Certificates), then on the server host run once:
+
+  ```bash
+  sudo tailscale serve --bg http://127.0.0.1:8000
+  ```
+
+  (if you set `MTA_PORT`, use that port; alternatively, run `sudo tailscale set --operator=$USER`
+  once so `tailscale serve` works without `sudo`). The serve configuration persists across
+  reboots, Tailscale issues and renews the HTTPS certificate automatically, and only devices in
+  your tailnet can reach it. The app server (`scripts/run.sh`) must still be running;
+  `tailscale serve` only forwards to it.
+
+  Run `tailscale serve status` to see the URL (`https://<host>.<tailnet>.ts.net/`). To stop
+  serving, run `sudo tailscale serve reset` (this resets the host's serve configuration).
+
+  On iPhone, install Tailscale and keep it connected, open the URL in Safari, and choose
+  *Share > Add to Home Screen*. Opening it from the Home Screen shows the app without the Safari
+  address bar (the status bar stays). In that mode there is no browser back or reload button (use
+  the in-page `← 返回` links), storage is separate from Safari (the context-sentence setting must
+  be set again once), and background / lock-screen playback is not supported.
 
 ## Updating yt-dlp
 

@@ -1,6 +1,6 @@
 # 設計：mobile-home-screen
 
-狀態：設計已確認（第 1 輪，使用者同意）
+狀態：已完成（V1–V4 通過）
 需求：docs/requirements/20261218-1635-mobile-home-screen.md
 
 ## 1. 連線（M1、M5）
@@ -64,3 +64,4 @@ iPhone (Tailscale) ──HTTPS──> tailscale serve (<host>.<tailnet>.ts.net:4
 ## 5. 問答紀錄
 
 - 第 1 輪：使用者同意。
+- 驗收：V1–V3 自動測試通過；review 無 blocker（4 項修正已併入）；V4 使用者 iPhone 實機通過。V4 時連線仍為主機上既有的手動 HTTPS 轉送（:8000），`tailscale serve` 尚未設定，改用時需在 iPhone 重新加入主畫面。

@@ -1,6 +1,6 @@
 # 需求：mobile-home-screen（iPhone 加入主畫面使用）
 
-狀態：需求已確認（第 2 輪，使用者同意）
+狀態：已完成（使用者 iPhone 實機驗收通過）
 相關：docs/requirements/20261206-0133-media-transcript-aligner.md（R19 遠端連線）
 
 ## 1. 目標

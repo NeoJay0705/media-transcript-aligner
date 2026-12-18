@@ -25,6 +25,8 @@ body {
   margin: 0 auto;
   padding: 16px max(20px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
 }
+/* first child of #app (settings, player error view) has no .topbar above it to clear the notch */
+.page:first-child { padding-top: max(16px, env(safe-area-inset-top)); }
 a { color: var(--accent); }
 button {
   font: inherit;
@@ -78,7 +80,7 @@ button:disabled { opacity: 0.5; cursor: default; }
   padding: 6px 10px;
   border-left: 4px solid transparent;
   scroll-margin-top: 130px;
-  scroll-margin-bottom: 8px;
+  scroll-margin-bottom: max(8px, env(safe-area-inset-bottom));
 }
 .row:hover { background: #eef1f6; }
 .row.current { background: var(--hl); border-left-color: var(--accent); }

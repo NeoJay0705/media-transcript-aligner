@@ -1,6 +1,7 @@
 """Mobile / home-screen checks: no horizontal overflow at 390 px, manifest and icons served."""
 
 import json
+import re
 import struct
 import urllib.request
 
@@ -65,6 +66,8 @@ def test_player_fits_390(mobile):
 def test_settings_fits_390(mobile):
     mobile.goto(f"{mobile.base}/#/settings")
     mobile.wait_for_selector("#settings-form")
+    mobile.wait_for_selector("#key-status[data-set]")  # GET /api/settings applied
+    mobile.wait_for_selector("#save-btn:not([disabled])")
     assert_fits(mobile)
 
 
@@ -99,5 +102,11 @@ def test_manifest_and_icons(start_server):
 def test_index_links_manifest_and_icon(start_server):
     _, _, html = fetch(start_server().url + "/")
     html = html.decode()
-    assert 'rel="manifest"' in html
-    assert 'rel="apple-touch-icon"' in html
+    links = {}
+    for tag in re.findall(r"<link\b[^>]*>", html):
+        rel = re.search(r'rel="([^"]*)"', tag)
+        href = re.search(r'href="([^"]*)"', tag)
+        if rel and href:
+            links[rel.group(1)] = href.group(1)
+    assert links.get("manifest") == "/static/manifest.webmanifest"
+    assert links.get("apple-touch-icon") == "/static/icons/icon-180.png"
